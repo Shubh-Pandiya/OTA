@@ -126,6 +126,20 @@ class AccountsTest {
     }
 
     @Test
+    fun sameBillNumberOfTwoSuppliersGetsOneVoucherEach() {
+        val a = bill("123", 1000.0, supplier = "Shiv Mills")
+        val b = bill("123", 2000.0, supplier = "Arvind Ltd")
+        assertNotEquals(a.id, b.id)
+        books.reconcileCommission(day)
+        books.setCommission(supplier("Shiv Mills").id, 2.0)
+        books.setCommission(supplier("Arvind Ltd").id, 1.0)
+        assertEquals(2_000, books.voucherForBill(a.id)!!.total)
+        assertEquals(2_000, books.voucherForBill(b.id)!!.total)
+        assertEquals(2, commissionVouchers())
+        assertFalse(books.reconcileCommission(day).changed)
+    }
+
+    @Test
     fun commissionFollowsBillsAndNeverDuplicates() {
         val b = bill("SB-1", 3900.0)
         bill("SB-2", 10_000.0, supplier = "  shiv   MILLS ")

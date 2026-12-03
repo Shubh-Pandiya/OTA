@@ -52,6 +52,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         addBillGst(db)
         addBillDiscounts(db)
         addBillRemark(db)
+        addBillNumberKey(db)
     }
 
     /** Orders index, bills and their links (as of v4; later versions add columns). */
@@ -132,6 +133,17 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         for (table in listOf("payment_advices", "bills", "orders") + PartyType.entries.map { it.table }) {
             db.execSQL("DELETE FROM $table WHERE is_deleted = 1")
         }
+    }
+
+    /**
+     * v12: two suppliers may use the same bill number ([BillIdentity]). The number is matched by
+     * number_key; the old UNIQUE bill_key (a table rebuild to drop it would fight the foreign keys)
+     * now just holds the bill's id.
+     */
+    private fun addBillNumberKey(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE bills ADD COLUMN number_key TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE bills SET number_key = bill_key, bill_key = id")
+        db.execSQL("CREATE INDEX idx_bills_number ON bills(number_key)")
     }
 
     /** v11: a remark on the whole bill that stays on this phone (never synced or printed). */
@@ -244,6 +256,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         if (oldVersion < 9) addBillGst(db)
         if (oldVersion < 10) addBillDiscounts(db)
         if (oldVersion < 11) addBillRemark(db)
+        if (oldVersion < 12) addBillNumberKey(db)
     }
 
     /**
@@ -264,7 +277,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         db.delete("order_bills", null, null)
         val newIds = HashMap<String, String>()
         db.rawQuery("SELECT id, bill_key FROM bills", null).use { c ->
-            while (c.moveToNext()) newIds[c.getString(0)] = SyncIds.bill(c.getString(1))
+            while (c.moveToNext()) newIds[c.getString(0)] = SyncIds.legacyBill(c.getString(1))
         }
         for ((oldId, newId) in newIds) {
             db.execSQL("UPDATE bills SET id = ?, sync_pending = 1 WHERE id = ?", arrayOf(newId, oldId))
@@ -303,7 +316,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
 
     companion object {
         const val DB_NAME = "ota_local.db"
-        const val VERSION = 11
+        const val VERSION = 12
         val BANK_COLUMN_NAMES = listOf(
             "bank_account_name", "bank_name", "bank_account_no", "bank_ifsc", "bank_branch", "bank_upi"
         )

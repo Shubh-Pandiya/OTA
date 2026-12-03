@@ -190,6 +190,12 @@ Staff then open the app, sign in on the first screen, and everything syncs.
   A bill can also carry a **remark** (on entry, or *Add remark* on its detail). The remark stays on
   the phone or laptop where it was typed: it is not synced to the cloud or printed, and a phone loses
   it on sign-out or account switch (desktop backups keep it).
+- A bill is one **supplier's** bill number in one financial year: two suppliers' bill "123" (even
+  with the same date and buyer) are separate bills, while the same supplier's number typed on two
+  devices is one bill. Bill pickers show each bill's supplier and date. Existing bills keep their ids.
+  Update every phone (2.0.10+) and the desktop (1.16.0+); older apps still merge same-number bills.
+- On the desktop every way of adding a bill (Bills, Home, *Attach bill* on an order) opens the same
+  full editor as the phone: item lines, discounts, GST % and the auto amount, and the remark.
 - A **payment advice** (`PA{staff digit}{YYYYMMDD}{001…}`, own daily counter, same rules as order
   numbers) records one buyer paying one supplier: payment date, mode (cheque no / online txn id /
   cash), one line per bill (paid, CD, goods return, rate difference) and the Dr/Cr balance. The app

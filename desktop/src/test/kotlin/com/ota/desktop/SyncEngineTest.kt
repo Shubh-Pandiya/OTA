@@ -197,6 +197,25 @@ class SyncEngineTest {
     }
 
     @Test
+    fun sameNumberBillsOfTwoSuppliersSyncAsTwoRows() = runBlocking {
+        val a = orders.saveBill(null, "123", BillDetails(billDate = day, amount = 100.0, buyer = "Ram Traders", supplier = "Shiv Mills"), emptyList())
+        val b = orders.saveBill(null, "123", BillDetails(billDate = day, amount = 200.0, buyer = "Ram Traders", supplier = "Arvind Ltd"), emptyList())
+        assertNull(engine.sync().error)
+        val rows = cloud.table("bills").values.filter { it.getString("bill_no") == "123" }
+        assertEquals(setOf(a.id, b.id), rows.map { it.getString("id") }.toSet())
+        // A phone's same-number bill of a third supplier arrives as its own bill.
+        val phone = JSONObject(cloud.table("bills")[a.id]!!.toString())
+            .put("id", com.example.otaapplication.data.SyncIds.bill("123", "Laxmi Fabrics", day)).put("supplier", "Laxmi Fabrics")
+            .put("amount", 300.0).put("client_updated_at", System.currentTimeMillis() + 60_000)
+        cloud.put("bills", phone)
+        assertNull(engine.sync().error)
+        assertEquals(100.0, orders.bill(a.id)!!.amount)
+        assertEquals(200.0, orders.bill(b.id)!!.amount)
+        assertEquals(300.0, orders.bill(phone.getString("id"))!!.amount)
+        assertEquals(phone.getString("id"), orders.billByNumber("123", "Laxmi Fabrics", day)!!.id)
+    }
+
+    @Test
     fun billGstSyncsAndTheRateComesFromTheCloud() = runBlocking {
         orders.saveBill(null, "G-1", BillDetails(amount = 1050.0, buyer = "Ram Traders", supplier = "Shiv Mills", gstPercent = 5.0), emptyList())
         orders.saveBill(null, "OLD-1", BillDetails(amount = 50.0, buyer = "Ram Traders", supplier = "Shiv Mills"), emptyList())

@@ -2,6 +2,7 @@ package com.example.otaapplication.data
 
 import com.example.otaapplication.OrderItem
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -124,6 +125,36 @@ data class BillValue(
 data class LinkValue(val orderId: String, val billId: String)
 
 /**
+ * A bill is one supplier's bill number in one financial year (April to March): GST invoice numbers
+ * are unique per supplier per year, and different suppliers often use the same numbers. A missing
+ * supplier or date matches anything, so a bill entered without them is still found.
+ */
+object BillIdentity {
+    /** An existing bill with the wanted number: its supplier (its own, else its orders') and date. */
+    data class Candidate(val id: String, val supplier: String, val billDate: LocalDate?, val deleted: Boolean)
+
+    fun supplierKey(supplier: String): String = PartyMatch.core(supplier).replace(" ", "")
+
+    /** Start year of the financial year of [date]: 2026 for 1 Apr 2026 to 31 Mar 2027. */
+    fun fy(date: LocalDate): Int = if (date.monthValue >= 4) date.year else date.year - 1
+
+    fun same(supplierA: String, dateA: LocalDate?, supplierB: String, dateB: LocalDate?): Boolean {
+        val suppliers = supplierA.isBlank() || supplierB.isBlank() || PartyMatch.matches(supplierA, supplierB)
+        return suppliers && (dateA == null || dateB == null || fy(dateA) == fy(dateB))
+    }
+
+    /** The bill among [candidates] (all with the wanted number) that is this one: closest supplier, live first. */
+    fun pick(candidates: List<Candidate>, supplier: String, billDate: LocalDate?): Candidate? =
+        candidates.filter { same(it.supplier, it.billDate, supplier, billDate) }
+            .sortedWith(
+                compareByDescending<Candidate> { PartyMatch.level(it.supplier, supplier) }
+                    .thenBy { it.deleted }
+                    .thenByDescending { it.billDate != null && billDate != null }
+                    .thenBy { it.id }
+            ).firstOrNull()
+}
+
+/**
  * Ids derived from content, so the same bill (or the same bill-to-order link) created offline on
  * two phones ends up as one cloud row instead of a duplicate.
  */
@@ -134,7 +165,19 @@ object SyncIds {
      */
     @Volatile var testMode: Boolean = false
 
-    fun bill(billKey: String): String =
+    /**
+     * Id of a new bill: its [BillIdentity] (supplier, number, financial year), so two suppliers'
+     * bill "123" are two bills while the same supplier's bill typed on two phones is one. Bills
+     * made before 2.0.10 / 1.16.0 keep their [legacyBill] ids; lookups find them by [BillIdentity.same].
+     */
+    fun bill(billKey: String, supplier: String, billDate: LocalDate?): String {
+        val who = BillIdentity.supplierKey(supplier)
+        val fy = BillIdentity.fy(billDate ?: LocalDate.now())
+        return UUID.nameUUIDFromBytes("${if (testMode) "ota-test-bill2" else "ota-bill2"}:$who|$billKey|$fy".toByteArray()).toString()
+    }
+
+    /** Ids of bills made before 2.0.10, from the bill number alone. */
+    fun legacyBill(billKey: String): String =
         UUID.nameUUIDFromBytes((if (testMode) "ota-test-bill:$billKey" else "ota-bill:$billKey").toByteArray()).toString()
 
     fun link(orderId: String, billId: String): String = UUID.nameUUIDFromBytes("ota-link:$orderId:$billId".toByteArray()).toString()

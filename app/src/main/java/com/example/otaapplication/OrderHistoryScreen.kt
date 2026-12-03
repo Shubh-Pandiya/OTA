@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillDetails
 import com.example.otaapplication.data.BillStatusFilter
+import com.example.otaapplication.data.BillSuggestion
 import com.example.otaapplication.data.OrderCounts
 import com.example.otaapplication.data.OrderQuery
 import com.example.otaapplication.data.OrderRepository
@@ -920,7 +921,7 @@ private fun AttachBillDialog(
 ) {
     var billNo by rememberSaveable { mutableStateOf("") }
     val fields = remember { BillFieldsState() }
-    var existing by remember { mutableStateOf<List<Bill>>(emptyList()) }
+    var existing by remember { mutableStateOf<List<BillSuggestion>>(emptyList()) }
     val addingAnother by produceState(false, targets) {
         if (targets.size == 1) value = withContext(Dispatchers.IO) { orders.billsForOrder(targets.first()).isNotEmpty() }
     }
@@ -928,7 +929,7 @@ private fun AttachBillDialog(
     LaunchedEffect(billNo) {
         delay(150)
         existing = withContext(Dispatchers.IO) { orders.suggestBills(billNo, targets) }
-            .filterNot { SearchText.billKey(it.billNo) == SearchText.billKey(billNo) }
+            .filterNot { SearchText.billKey(it.bill.billNo) == SearchText.billKey(billNo) }
     }
     val canSave = billNo.isNotBlank() && fields.valid
 
@@ -959,13 +960,18 @@ private fun AttachBillDialog(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Existing bills", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    existing.forEach { bill ->
+                    existing.forEach { (bill, supplier) ->
                         SuggestionChip(
                             onClick = {
                                 billNo = bill.billNo
                                 fields.fillBlanks(bill)
                             },
-                            label = { Text("${bill.billNo} · ${bill.orderCount} order${if (bill.orderCount == 1) "" else "s"}") },
+                            label = {
+                                Text(listOfNotNull(
+                                    bill.billNo, bill.billDate?.format(chipDateFormat), SearchText.firstLine(supplier).takeIf { it.isNotEmpty() },
+                                    "${bill.orderCount} order${if (bill.orderCount == 1) "" else "s"}"
+                                ).joinToString(" · "))
+                            },
                             icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }

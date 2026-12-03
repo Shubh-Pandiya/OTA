@@ -591,9 +591,10 @@ private fun AddBillRow(pair: PairBill, note: PartyNote?, onAdd: () -> Unit) {
     TableRow(false, onAdd) {
         Icon(Icons.Default.Add, null, tint = Brand.Saffron, modifier = Modifier.size(18.dp))
         Cell2(b.billNo, b.billDate.dmy(), 0f, bold = true, width = BILL_NO_W)
+        // Suppliers can share bill numbers, so the supplier is always named.
         Cell(
-            listOfNotNull(note?.text, if (pair.mixedParties) "Orders for other parties too" else null).joinToString(" · "),
-            1f, color = if (note?.differs == true) Brand.Red else if (note != null) MaterialTheme.colorScheme.onSurfaceVariant else Brand.Amber, maxLines = 2
+            listOfNotNull(note?.text ?: SearchText.firstLine(pair.supplier).ifEmpty { null }, if (pair.mixedParties) "Orders for other parties too" else null).joinToString(" · "),
+            1f, color = if (note?.differs == true) Brand.Red else if (pair.mixedParties && note == null) Brand.Amber else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2
         )
         Cell2(
             when {

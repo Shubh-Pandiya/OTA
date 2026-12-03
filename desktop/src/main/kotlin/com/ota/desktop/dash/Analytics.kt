@@ -6,6 +6,7 @@ import com.example.otaapplication.Units
 import com.example.otaapplication.data.AdviceSummary
 import com.example.otaapplication.data.PaymentMath
 import com.example.otaapplication.data.PaymentStatus
+import com.example.otaapplication.data.BillIdentity
 import com.example.otaapplication.data.SearchText
 import com.ota.desktop.data.BillFilter
 import com.ota.desktop.data.BillListItem
@@ -197,9 +198,10 @@ class Analytics(private val db: Db, private val orders: OrderStore, private val 
         val bk = SearchText.partyKey(filter.buyer)
         val sk = SearchText.partyKey(filter.supplier)
         // Bills dated in range (undated ones count with their orders), for the filtered parties.
-        val orderBillKeys = orderRows.flatMap { it.billNos }.map(SearchText::billKey).toSet()
+        // A bill number is the supplier's own, so it is matched together with the supplier.
+        val orderBillKeys = orderRows.flatMap { o -> o.billNos.map { "${SearchText.billKey(it)}|${BillIdentity.supplierKey(o.data.supplier)}" } }.toSet()
         val bills = payments.bills(BillFilter(buyer = filter.buyer, supplier = filter.supplier)).filter { b ->
-            val key = SearchText.billKey(b.bill.billNo)
+            val key = "${SearchText.billKey(b.bill.billNo)}|${BillIdentity.supplierKey(b.supplier)}"
             val inRange = if (b.bill.billDate != null) filter.contains(b.bill.billDate) else key in orderBillKeys
             inRange && (filter.staff == null || key in orderBillKeys)
         }

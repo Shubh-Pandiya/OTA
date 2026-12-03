@@ -144,6 +144,16 @@ fun main(args: Array<String>) {
     demo.orders.setBillRemark(discounted.id, "Supplier promised credit note for the short length.\nFollow up before next order.")
     shot("05g-bill-remark", at(Section.BILLS, Target.Bill(discounted.id)), height = 1300)
     shot("05h-bill-remark-entry", height = 1750) { com.ota.desktop.ui.BillEditorDialog(demo.orders.bill(discounted.id), {}, 1450.dp) {} }
+    // An order's "Attach bill" opens the same full editor, with the order linked and its parties filled.
+    val unbilled = demo.orders.list().first { it.billNos.isEmpty() }
+    shot("05i-attach-bill-from-order", height = 1300) { com.ota.desktop.ui.BillEditorDialog(null, {}, 1000.dp, attachTo = unbilled) {} }
+    // Same bill number and date from another supplier: a separate bill.
+    val twin = demo.orders.saveBill(null, handBill.billNo, com.example.otaapplication.data.BillDetails(
+        billDate = handBill.billDate, amount = 5_250.0, gstPercent = 5.0,
+        items = listOf(com.example.otaapplication.OrderItem("1", "Linen shirting", "50", "100", "M")),
+        buyer = handBill.buyer.orEmpty(), supplier = "Laxmi Fabrics\nSurat"
+    ), emptyList())
+    shot("05j-same-number-two-suppliers", at(Section.BILLS, Target.Bill(twin.id)))
     shot("06-payment-advices", at(Section.ADVICES, Target.Advice(advice.id)))
     shot("06b-advice-with-claim", at(Section.ADVICES, Target.Advice(claimAdvice.id)))
     shot("06c-advice-with-two-bills", at(Section.ADVICES, Target.Advice(twoBillAdvice.id)))

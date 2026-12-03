@@ -262,14 +262,7 @@ private fun OrderDetail(row: OrderRow, onEdit: () -> Unit, onDeleted: () -> Unit
         confirmDelete = false
         scope.launch { withContext(Dispatchers.IO) { app.orders.delete(row.id) }; toast("Order ${OrderNumber.display(row.orderNo)} deleted"); onDeleted() }
     }
-    if (attach) BillDialog(
-        title = "Attach bill to ${row.orderNo}", bill = null,
-        onDismiss = { attach = false }
-    ) { billNo, details ->
-        withContext(Dispatchers.IO) { app.orders.attachBill(listOf(row.id), billNo, details) }
-        attach = false
-        toast("Bill $billNo attached")
-    }
+    if (attach) BillEditorDialog(null, onDismiss = { attach = false }, attachTo = row) { attach = false }
 }
 
 // ------------------------------------------------------------------------------------ editor

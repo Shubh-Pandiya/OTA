@@ -310,21 +310,30 @@ private fun BillDetail(item: BillListItem, onDeleted: () -> Unit) {
 }
 
 /**
- * Adds a bill from the supplier's paper bill ([bill] null) or edits one, same rules as the phone:
+ * Adds a bill from the supplier's paper bill ([bill] null) or edits one, same rules as the phone.
+ * With [attachTo] (an order's "Attach bill") the order starts linked, and a bill of the same
+ * supplier, number and financial year that already exists gets the order added instead.
+ * Fields:
  * number (new bills only), buyer and supplier, the orders it covers (optional, many), the item
  * lines as billed (qty + unit + rate) and its details. The amount totals the lines until typed over.
  * Linking an order fills blank parties from it; a bill without orders needs both parties.
  */
 @Composable
-fun BillEditorDialog(bill: Bill?, onDismiss: () -> Unit, maxBodyHeight: androidx.compose.ui.unit.Dp = 640.dp, onSaved: (Bill) -> Unit) {
+fun BillEditorDialog(
+    bill: Bill?,
+    onDismiss: () -> Unit,
+    maxBodyHeight: androidx.compose.ui.unit.Dp = 640.dp,
+    attachTo: OrderRow? = null,
+    onSaved: (Bill) -> Unit
+) {
     val app = LocalApp.current
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(bill == null) }
     var number by remember { mutableStateOf(bill?.billNo.orEmpty()) }
-    var buyer by remember { mutableStateOf(bill?.buyer.orEmpty()) }
-    var supplier by remember { mutableStateOf(bill?.supplier.orEmpty()) }
-    val linked = remember { mutableStateListOf<OrderRow>() }
+    var buyer by remember { mutableStateOf(bill?.buyer?.takeIf { it.isNotBlank() } ?: attachTo?.let { SearchText.firstLine(it.data.buyer) }.orEmpty()) }
+    var supplier by remember { mutableStateOf(bill?.supplier?.takeIf { it.isNotBlank() } ?: attachTo?.let { SearchText.firstLine(it.data.supplier) }.orEmpty()) }
+    val linked = remember { mutableStateListOf<OrderRow>().also { list -> attachTo?.let { list += it } } }
     var date by remember { mutableStateOf((bill?.billDate ?: if (bill == null) LocalDate.now() else null).dmy()) }
     var lr by remember { mutableStateOf(bill?.lrNo.orEmpty()) }
     var transport by remember { mutableStateOf(bill?.transport.orEmpty()) }
@@ -343,6 +352,14 @@ fun BillEditorDialog(bill: Bill?, onDismiss: () -> Unit, maxBodyHeight: androidx
     var amountAuto by remember { mutableStateOf(bill?.amount == null || bill.amount == PaymentMath.billTotal(bill.linesTotal, bill.discountsTotal, gst)) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // A new bill's number already used by this supplier this financial year (another supplier's is another bill).
+    var existing by remember { mutableStateOf<Bill?>(null) }
+    LaunchedEffect(number, supplier, date) {
+        if (bill != null || number.isBlank()) { existing = null; return@LaunchedEffect }
+        delay(200)
+        val who = supplier.ifBlank { linked.firstOrNull()?.data?.supplier.orEmpty() }
+        existing = withContext(Dispatchers.IO) { app.orders.billByNumber(number, who, parseDay(date)) }
+    }
 
     LaunchedEffect(bill?.id) {
         if (bill == null) return@LaunchedEffect
@@ -369,7 +386,7 @@ fun BillEditorDialog(bill: Bill?, onDismiss: () -> Unit, maxBodyHeight: androidx
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (bill == null) "Add bill" else "Edit bill ${bill.billNo}") },
+        title = { Text(if (bill != null) "Edit bill ${bill.billNo}" else attachTo?.let { "Attach bill to ${OrderNumber.display(it.orderNo)}" } ?: "Add bill") },
         containerColor = Color.White,
         text = {
             Column(Modifier.width(820.dp).heightIn(max = maxBodyHeight).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -385,6 +402,23 @@ fun BillEditorDialog(bill: Bill?, onDismiss: () -> Unit, maxBodyHeight: androidx
                     SuggestField(transport, { transport = it }, "Transport (company)", Modifier.weight(1f)) { app.orders.transports(it) }
                 }
                 if (bill != null) Text("The number can't be changed; delete the bill and add it again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                existing?.let { found ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Bill ${found.billNo}" + (found.billDate?.let { " of ${it.dmy()}" } ?: "") + " from this supplier already exists (${found.orderCount} order${if (found.orderCount == 1) "" else "s"}). " +
+                                if (attachTo != null) "Saving adds this order to it; details filled in here update it." else "Open it from the Bills list to change it.",
+                            style = MaterialTheme.typography.bodySmall, color = Brand.Amber, modifier = Modifier.weight(1f)
+                        )
+                        if (attachTo != null) TextButton(onClick = {
+                            if (date.isBlank()) date = found.billDate.dmy()
+                            if (lr.isBlank()) lr = found.lrNo
+                            if (transport.isBlank()) transport = found.transport
+                            if (items.isEmpty()) items = found.items.map(Units::splitLegacy)
+                            if (discounts.isEmpty()) discounts = found.discounts.map(DiscountDraft::of)
+                            if (amount.isBlank()) { amount = PaymentMath.plain(found.amount); amountAuto = false }
+                        }) { Text("Use its details") }
+                    }
+                }
                 val suffix = if (linked.isEmpty()) "" else " (from orders)"
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PartyField(PartyType.BUYER, buyer, { buyer = it }, "Buyer$suffix", Modifier.weight(1f))
@@ -492,7 +526,12 @@ fun BillEditorDialog(bill: Bill?, onDismiss: () -> Unit, maxBodyHeight: androidx
                 )
                 busy = true
                 scope.launch {
-                    runCatching { withContext(Dispatchers.IO) { app.orders.saveBill(bill?.id, number, details, linked.map { it.id }) } }
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            if (bill == null && attachTo != null && linked.isNotEmpty()) app.orders.attachBill(linked.map { it.id }, number, details)
+                            else app.orders.saveBill(bill?.id, number, details, linked.map { it.id })
+                        }
+                    }
                         .onSuccess { toast("Bill ${it.billNo} saved"); onSaved(it) }
                         .onFailure { error = it.message; busy = false }
                 }
@@ -541,74 +580,6 @@ private fun LinkedOrders(linked: MutableList<OrderRow>, onLink: (OrderRow) -> Un
         }
     }
     if (searchedFor != null && searchedFor == query && shown.isEmpty()) Text("No matching order", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** Quick "bill received" from an order: bill number, date, amount, LR number and discounts. */
-@Composable
-fun BillDialog(title: String, bill: Bill?, onDismiss: () -> Unit, onSave: suspend (String, BillDetails) -> Unit) {
-    val app = LocalApp.current
-    val scope = rememberCoroutineScope()
-    var number by remember { mutableStateOf(bill?.billNo.orEmpty()) }
-    var date by remember { mutableStateOf(bill?.billDate.dmy()) }
-    var amount by remember { mutableStateOf(PaymentMath.plain(bill?.amount)) }
-    var lr by remember { mutableStateOf(bill?.lrNo.orEmpty()) }
-    var transport by remember { mutableStateOf(bill?.transport.orEmpty()) }
-    var discounts by remember { mutableStateOf(bill?.discounts?.map(DiscountDraft::of).orEmpty()) }
-    var remark by remember { mutableStateOf(bill?.localRemark.orEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val gst = remember { if (bill == null) GstSetting.percent else bill.gstPercent }
-
-    fun bad(text: String) = text.isNotBlank() && (PaymentMath.parse(text) ?: -1.0) < 0
-    val numberError = if (bill == null && number.isBlank() && error != null) "Required" else null
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        containerColor = Color.White,
-        text = {
-            Column(Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (bill == null) Field(number, { number = it }, "Bill / invoice number", Modifier.fillMaxWidth(), error = numberError)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DateField(date, { date = it }, "Bill date", Modifier.weight(1f), optional = true)
-                    Field(amount, { amount = it }, if (gst == null) "Bill amount (₹)" else "Bill amount incl. GST ${GstSetting.text(gst)} (₹)", Modifier.weight(1f), number = true, error = if (bad(amount)) "Invalid" else null)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Field(lr, { lr = it }, "LR (bilty) number", Modifier.weight(1f))
-                    SuggestField(transport, { transport = it }, "Transport", Modifier.weight(1f)) { app.orders.transports(it) }
-                }
-                DiscountLines(discounts, null, { discounts = it }, compact = true)
-                if (discounts.isNotEmpty()) Text(
-                    "Enter the bill amount after these discounts" + (gst?.let { ", including GST ${GstSetting.text(it)}" } ?: "") + ".",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                BillRemarkField(remark, { remark = it })
-                error?.let { Text(it, color = Brand.Red, style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = {
-            Button(enabled = !busy, onClick = {
-                val day = if (date.isBlank()) null else parseDay(date)
-                error = when {
-                    bill == null && number.isBlank() -> "Enter the bill number"
-                    date.isNotBlank() && day == null -> "Bill date must be dd-mm-yyyy"
-                    bad(amount) || discounts.any { !it.valid } -> "Amounts must be numbers"
-                    else -> null
-                }
-                if (error != null) return@Button
-                busy = true
-                scope.launch {
-                    runCatching {
-                        onSave(number.trim(), BillDetails(
-                            day, PaymentMath.parse(amount), lr.trim(), transport = transport.trim(), gstPercent = gst,
-                            discounts = discounts.mapNotNull { it.toDiscount() }, localRemark = remark.trim()
-                        ))
-                    }.onFailure { error = it.message; busy = false }
-                }
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }
 
 private const val LOCAL_REMARK_NOTE = "Kept on this laptop only: not synced to the cloud or printed."

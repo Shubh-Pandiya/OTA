@@ -979,7 +979,10 @@ private fun AddBillRow(pair: PairBill, note: PartyNote?, onAdd: () -> Unit) {
     Column {
         LinkRow(
             icon = Icons.Default.AddCircleOutline,
-            title = "Bill ${bill.billNo}" + (bill.billDate?.let { " · ${it.format(billDateFormat)}" } ?: ""),
+            // Suppliers can share bill numbers, so name the supplier.
+            title = listOfNotNull(
+                "Bill ${bill.billNo}", bill.billDate?.format(billDateFormat), SearchText.firstLine(pair.supplier).takeIf { it.isNotEmpty() }
+            ).joinToString(" · "),
             subtitle = listOfNotNull(
                 bill.amount?.let { "Bill ${rupees(it)}" },
                 when {

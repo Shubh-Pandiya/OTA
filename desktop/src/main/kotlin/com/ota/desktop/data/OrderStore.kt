@@ -5,6 +5,7 @@ import com.example.otaapplication.OrderFormData
 import com.example.otaapplication.cloud.OrderTable
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillDetails
+import com.example.otaapplication.data.BillIdentity
 import com.example.otaapplication.data.BillStatusFilter
 import com.example.otaapplication.data.PaymentMath
 import com.example.otaapplication.data.SearchText
@@ -188,9 +189,28 @@ class OrderStore(private val db: Db, private val onChange: () -> Unit = {}, priv
 
     fun bill(billId: String): Bill? = db.read { c -> BillSql.byId(c, billId) }
 
-    fun billByNumber(billNo: String): Bill? = db.read { c ->
-        c.one("select ${BillSql.COLUMNS} from bills b where b.bill_key = ? and not b.deleted", SearchText.billKey(billNo)) { with(BillSql) { it.toBill() } }
+    /** The live bill numbered [billNo] of [supplier] in the financial year of [billDate] (blank/null = any), see [BillIdentity]. */
+    fun billByNumber(billNo: String, supplier: String = "", billDate: LocalDate? = null): Bill? = db.read { c ->
+        BillIdentity.pick(billCandidates(c, SearchText.billKey(billNo)).filterNot { it.deleted }, supplier, billDate)?.let { BillSql.byId(c, it.id) }
     }
+
+    /** Supplier of the first of [orderIds] that has one; blank when none do. */
+    fun ordersSupplier(orderIds: Collection<String>): String = db.read { c -> ordersSupplier(c, orderIds) }
+
+    private fun ordersSupplier(c: Connection, orderIds: Collection<String>): String {
+        if (orderIds.isEmpty()) return ""
+        return c.one(
+            "select supplier from orders where supplier <> '' and id::text = any(?) limit 1", c.createArrayOf("text", orderIds.distinct().toTypedArray())
+        ) { it.str("supplier") }.orEmpty()
+    }
+
+    /** Bills numbered [numberKey] with their own supplier, else their orders'. */
+    private fun billCandidates(c: Connection, numberKey: String): List<BillIdentity.Candidate> = c.query(
+        """select b.id, coalesce(nullif(b.supplier, ''), (select o.supplier from order_bills l join orders o on o.id = l.order_id
+               where l.bill_id = b.id and not l.deleted and not o.deleted order by l.client_updated_at limit 1), '') as who, b.bill_date, b.deleted
+           from bills b where b.bill_key = ?""",
+        numberKey
+    ) { BillIdentity.Candidate(it.id(), it.str("who"), it.date("bill_date"), it.getBoolean("deleted")) }
 
     fun ordersForBill(billId: String): List<OrderRow> = db.read { c ->
         c.query(
@@ -211,14 +231,17 @@ class OrderStore(private val db: Db, private val onChange: () -> Unit = {}, priv
         val key = SearchText.billKey(display)
         val bill = db.tx { c ->
             requireNumbered(c, orderIds)
-            val existing = c.one("select id, client_updated_at from bills where bill_key = ? order by deleted, id limit 1", key) { it.id() to it.getLong(2) }
+            val supplier = details?.supplier?.takeIf { it.isNotBlank() } ?: ordersSupplier(c, orderIds)
+            val existing = BillIdentity.pick(billCandidates(c, key), supplier, details?.billDate)?.let { found ->
+                found.id to c.one("select client_updated_at from bills where id = ?::uuid", found.id) { it.getLong(1) }!!
+            }
             val billId = if (existing != null) {
                 // Uploaded again even when unchanged: the cloud may have purged an old bill.
                 c.update("update bills set deleted = false, client_updated_at = ?, sync_pending = true where id = ?::uuid", nextEditTime(existing.second), existing.first)
                 details?.let { writeDetails(c, existing.first, it, onlyGiven = true) }
                 existing.first
             } else {
-                SyncIds.bill(key).also { id ->
+                SyncIds.bill(key, supplier, details?.billDate).also { id ->
                     c.update(
                         "insert into bills (id, bill_no, bill_key, deleted, client_updated_at, sync_pending) values (?::uuid, ?, ?, false, ?, true) " +
                             "on conflict (id) do update set deleted = false, bill_no = excluded.bill_no, bill_key = excluded.bill_key, " +
@@ -265,10 +288,11 @@ class OrderStore(private val db: Db, private val onChange: () -> Unit = {}, priv
                 val display = billNo.trim().replace(Regex("\\s+"), " ")
                 require(display.isNotEmpty()) { "Bill number is required" }
                 val key = SearchText.billKey(display)
-                val existing = c.one("select id, deleted, client_updated_at from bills where bill_key = ? order by deleted, id limit 1", key) {
-                    Triple(it.id(), it.getBoolean(2), it.getLong(3))
+                val supplier = details.supplier.takeIf { it.isNotBlank() } ?: ordersSupplier(c, wanted)
+                val existing = BillIdentity.pick(billCandidates(c, key), supplier, details.billDate)?.let { found ->
+                    Triple(found.id, found.deleted, c.one("select client_updated_at from bills where id = ?::uuid", found.id) { it.getLong(1) }!!)
                 }
-                require(existing == null || existing.second) { "Bill $display already exists" }
+                require(existing == null || existing.second) { "Bill $display of this supplier already exists" }
                 if (existing != null) {
                     c.update(
                         "update bills set bill_no = ?, deleted = false, client_updated_at = ?, sync_pending = true where id = ?::uuid",
@@ -276,7 +300,7 @@ class OrderStore(private val db: Db, private val onChange: () -> Unit = {}, priv
                     )
                     existing.first
                 } else {
-                    SyncIds.bill(key).also { newId ->
+                    SyncIds.bill(key, supplier, details.billDate).also { newId ->
                         c.update(
                             "insert into bills (id, bill_no, bill_key, deleted, client_updated_at, sync_pending) values (?::uuid, ?, ?, false, ?, true)",
                             newId, display, key, System.currentTimeMillis()

@@ -20,6 +20,7 @@ import com.ota.desktop.data.OrderStore
 import com.ota.desktop.data.PaymentStore
 import com.ota.desktop.db.Kv
 import com.ota.desktop.db.one
+import com.ota.desktop.db.update
 import java.time.LocalDate
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -95,8 +96,8 @@ class StoresTest {
         assertEquals(0, bill.orderCount)
         assertEquals("Ram Traders\nSurat", bill.buyer)
         assertEquals(lines.map { it.copy(key = 0L) }, bill.items.map { it.copy(key = 0L) })
-        assertFailsWith<IllegalArgumentException>("numbers stay unique") {
-            orders.saveBill(null, " SB-1", BillDetails(buyer = "x", supplier = "y"), emptyList())
+        assertFailsWith<IllegalArgumentException>("numbers stay unique per supplier") {
+            orders.saveBill(null, " SB-1", BillDetails(buyer = "x", supplier = "Shiv Mills"), emptyList())
         }
 
         // Paid through an advice even with no orders; listed with its own parties.
@@ -132,6 +133,45 @@ class StoresTest {
         assertTrue(payments.bills().none { it.bill.id == bill.id })
         // Its number is free again.
         assertNotNull(orders.saveBill(null, "SB-1", BillDetails(buyer = "a", supplier = "b"), emptyList()))
+    }
+
+    @Test
+    fun billNumbersBelongToTheSupplierAndFinancialYear() {
+        val shiv = numbered()
+        val arvind = numbered(order(supplier = "Arvind Ltd"))
+        // Same number and date, even the same buyer: two suppliers, two bills.
+        val a = orders.attachBill(listOf(shiv.id), "123", BillDetails(billDate = day, amount = 100.0))
+        val b = orders.attachBill(listOf(arvind.id), "123", BillDetails(billDate = day, amount = 200.0))
+        assertTrue(a.id != b.id)
+        assertEquals(100.0, orders.bill(a.id)!!.amount)
+        assertEquals(200.0, orders.bill(b.id)!!.amount)
+        assertEquals(a.id, orders.billByNumber("123", "Shiv Mills", day)!!.id)
+        assertEquals(b.id, orders.billByNumber("123", "Arvind Ltd", day)!!.id)
+        // Another order of the same supplier joins its bill; the suffix on the name doesn't matter.
+        val shiv2 = numbered(order(supplier = "M/s. Shiv Mills"))
+        assertEquals(a.id, orders.attachBill(listOf(shiv2.id), "123", BillDetails(billDate = day)).id)
+        assertEquals(2, orders.bill(a.id)!!.orderCount)
+        // Typing the same supplier's bill again is refused; another supplier's is fine.
+        assertFailsWith<IllegalArgumentException> { orders.saveBill(null, "123", BillDetails(billDate = day, buyer = "x", supplier = "Shiv Mills"), emptyList()) }
+        val c = orders.saveBill(null, "123", BillDetails(billDate = day, buyer = "x", supplier = "Laxmi Fabrics"), emptyList())
+        assertEquals(3, setOf(a.id, b.id, c.id).size)
+        // Numbering restarts in April: next year's 123 is a new bill.
+        val next = orders.saveBill(null, "123", BillDetails(billDate = day.plusYears(1), buyer = "x", supplier = "Shiv Mills"), emptyList())
+        assertTrue(next.id != a.id)
+        assertEquals(com.example.otaapplication.data.SyncIds.bill("123", "Shiv Mills", day), a.id)
+    }
+
+    @Test
+    fun billsMadeBeforeTheSupplierRuleKeepTheirIds() {
+        val o = numbered()
+        val legacy = com.example.otaapplication.data.SyncIds.legacyBill("77")
+        db.tx { c ->
+            c.update("insert into bills (id, bill_no, bill_key, amount, supplier, buyer) values (?::uuid, '77', '77', 500, '', '')", legacy)
+        }
+        // The old bill has no supplier, so the order joins it instead of making a second "77".
+        val joined = orders.attachBill(listOf(o.id), "77", BillDetails(billDate = day))
+        assertEquals(legacy, joined.id)
+        assertEquals(1, orders.bill(legacy)!!.orderCount)
     }
 
     @Test

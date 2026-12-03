@@ -25,13 +25,13 @@ class OtaAccountsTest {
     }
 
     @Test fun testBillIdsNeverCollideWithRealOnes() {
-        val real = SyncIds.bill("acme|46")
+        val real = SyncIds.bill("46", "Acme", null)
         SyncIds.testMode = true
-        val test = SyncIds.bill("acme|46")
+        val test = SyncIds.bill("46", "Acme", null)
         assertNotEquals(real, test)
-        assertEquals(test, SyncIds.bill("acme|46"))
+        assertEquals(test, SyncIds.bill("46", "Acme", null))
         SyncIds.testMode = false
-        assertEquals(real, SyncIds.bill("acme|46"))
+        assertEquals(real, SyncIds.bill("46", "Acme", null))
     }
 
     @Test fun testLoginUsesTestTables() {

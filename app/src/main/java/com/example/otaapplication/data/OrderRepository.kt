@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import com.example.otaapplication.data.BillSql.stringOrNull
+import com.example.otaapplication.data.BillSql.toBill
 import com.example.otaapplication.data.BillSql.toBills
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -140,8 +141,11 @@ class OrderRepository(
             arrayOf(orderId)
         ).use { it.toBills() }
 
-    /** Existing bills whose number contains [text], skipping bills already on every one of [forOrders]. */
-    fun suggestBills(text: String, forOrders: Collection<String> = emptyList(), limit: Int = 5): List<Bill> {
+    /**
+     * Existing bills whose number contains [text], skipping bills already on every one of [forOrders]
+     * and bills of another supplier than those orders'. Each comes with its supplier (its own, else its orders').
+     */
+    fun suggestBills(text: String, forOrders: Collection<String> = emptyList(), limit: Int = 5): List<BillSuggestion> {
         val token = SearchText.normalize(text)
         if (token.isEmpty()) return emptyList()
         val targets = forOrders.distinct()
@@ -149,17 +153,23 @@ class OrderRepository(
             AND (SELECT COUNT(*) FROM order_bills t WHERE t.bill_id = b.id AND t.is_deleted = 0
                  AND t.order_id IN (${targets.joinToString(",") { "?" }})) < ${targets.size}
             """
-        return helper.readableDatabase.rawQuery(
+        val db = helper.readableDatabase
+        val supplier = ordersSupplier(db, targets)
+        return db.rawQuery(
             """
-            SELECT ${BillSql.COLUMNS}
+            SELECT ${BillSql.COLUMNS}, COALESCE(NULLIF(b.supplier, ''), (SELECT o.supplier FROM order_bills ob JOIN orders o ON o.id = ob.order_id
+                WHERE ob.bill_id = b.id AND ob.is_deleted = 0 AND o.is_deleted = 0 ORDER BY ob.created_at LIMIT 1), '')
             FROM bills b
             WHERE b.is_deleted = 0 AND lower(b.bill_no) LIKE ? ESCAPE '\'
             $notOnAllTargets
             ORDER BY b.updated_at DESC
-            LIMIT $limit
             """.trimIndent(),
             arrayOf(SearchText.containsPattern(token)) + targets.toTypedArray()
-        ).use { it.toBills() }
+        ).use { c ->
+            generateSequence { if (c.moveToNext()) BillSuggestion(c.toBill(), c.getString(BillSql.COUNT)) else null }
+                .filter { supplier.isBlank() || it.supplier.isBlank() || PartyMatch.matches(it.supplier, supplier) }
+                .take(limit).toList()
+        }
     }
 
     /**
@@ -176,21 +186,18 @@ class OrderRepository(
         val now = clock()
         db.beginTransaction()
         try {
-            val billId = db.rawQuery("SELECT id FROM bills WHERE bill_key = ?", arrayOf(key)).use { c ->
-                if (c.moveToFirst()) {
-                    val id = c.getString(0)
-                    // Uploaded again even when unchanged: the cloud may already have purged an
-                    // old bill, and other phones need it to show the new link.
-                    db.update("bills", ContentValues().apply {
-                        put("is_deleted", 0)
-                        details?.let { putDetails(it, onlyGiven = true) }
-                        put("updated_at", now); put("sync_pending", 1)
-                    }, "id = ?", arrayOf(id))
-                    id
-                } else null
-            } ?: SyncIds.bill(key).also { id ->
+            val supplier = details?.supplier?.takeIf { it.isNotBlank() } ?: ordersSupplier(db, orderIds)
+            val billId = BillIdentity.pick(billCandidates(db, key), supplier, details?.billDate)?.id?.also { id ->
+                // Uploaded again even when unchanged: the cloud may already have purged an
+                // old bill, and other phones need it to show the new link.
+                db.update("bills", ContentValues().apply {
+                    put("is_deleted", 0)
+                    details?.let { putDetails(it, onlyGiven = true) }
+                    put("updated_at", now); put("sync_pending", 1)
+                }, "id = ?", arrayOf(id))
+            } ?: SyncIds.bill(key, supplier, details?.billDate).also { id ->
                 db.insertOrThrow("bills", null, ContentValues().apply {
-                    put("id", id); put("bill_no", display); put("bill_key", key)
+                    put("id", id); put("bill_no", display); put("bill_key", id); put("number_key", key)
                     details?.let { putDetails(it) }
                     put("created_at", now); put("updated_at", now); put("is_deleted", 0); put("sync_pending", 1)
                 })
@@ -225,20 +232,19 @@ class OrderRepository(
                 val display = billNo.trim().replace(Regex("\\s+"), " ")
                 require(display.isNotEmpty()) { "Bill number is required" }
                 val key = SearchText.billKey(display)
-                val existing = db.rawQuery("SELECT id, is_deleted FROM bills WHERE bill_key = ?", arrayOf(key)).use { c ->
-                    if (c.moveToFirst()) c.getString(0) to (c.getInt(1) != 0) else null
-                }
-                require(existing == null || existing.second) { "Bill $display already exists" }
+                val supplier = details.supplier.takeIf { it.isNotBlank() } ?: ordersSupplier(db, wanted)
+                val existing = BillIdentity.pick(billCandidates(db, key), supplier, details.billDate)?.let { it.id to it.deleted }
+                require(existing == null || existing.second) { "Bill $display of this supplier already exists" }
                 val values = ContentValues().apply {
-                    put("bill_no", display); put("bill_key", key); putDetails(details)
+                    put("bill_no", display); put("number_key", key); putDetails(details)
                     put("updated_at", now); put("is_deleted", 0); put("sync_pending", 1)
                 }
                 if (existing != null) {
                     db.update("bills", values, "id = ?", arrayOf(existing.first))
                     existing.first
                 } else {
-                    SyncIds.bill(key).also { newId ->
-                        values.put("id", newId); values.put("created_at", now)
+                    SyncIds.bill(key, supplier, details.billDate).also { newId ->
+                        values.put("id", newId); values.put("bill_key", newId); values.put("created_at", now)
                         db.insertOrThrow("bills", null, values)
                     }
                 }
@@ -333,6 +339,31 @@ class OrderRepository(
             "SELECT transport, MAX(updated_at) FROM bills WHERE $where GROUP BY lower(trim(transport)) ORDER BY COUNT(*) DESC, MAX(updated_at) DESC LIMIT $limit",
             tokens.map(SearchText::containsPattern).toTypedArray()
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0).trim()) } }
+    }
+
+    /** Bills numbered [numberKey], with their own supplier or else their orders'. */
+    private fun billCandidates(db: SQLiteDatabase, numberKey: String): List<BillIdentity.Candidate> = db.rawQuery(
+        """
+        SELECT b.id, COALESCE(NULLIF(b.supplier, ''), (SELECT o.supplier FROM order_bills ob JOIN orders o ON o.id = ob.order_id
+            WHERE ob.bill_id = b.id AND ob.is_deleted = 0 AND o.is_deleted = 0 ORDER BY ob.created_at LIMIT 1), ''), b.bill_date, b.is_deleted
+        FROM bills b WHERE b.number_key = ?
+        """.trimIndent(),
+        arrayOf(numberKey)
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(BillIdentity.Candidate(
+                c.getString(0), c.getString(1), c.stringOrNull(2)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, c.getInt(3) != 0
+            ))
+        }
+    }
+
+    /** Supplier of the first of [orderIds] that has one; blank when none do. */
+    private fun ordersSupplier(db: SQLiteDatabase, orderIds: Collection<String>): String {
+        if (orderIds.isEmpty()) return ""
+        val ids = orderIds.distinct()
+        return db.rawQuery(
+            "SELECT supplier FROM orders WHERE supplier <> '' AND id IN (${ids.joinToString(",") { "?" }}) LIMIT 1", ids.toTypedArray()
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else "" }
     }
 
     /** With [onlyGiven], blank details keep the bill's existing values. */
@@ -501,7 +532,7 @@ class OrderRepository(
                 if (LocalDeletions.blocks(db, row.id, row.clientUpdatedAt)) continue
                 if (SyncMerge.onPulled(local[row.id], false, row.clientUpdatedAt) != SyncMerge.Decision.APPLY_REMOTE) continue
                 val values = ContentValues().apply {
-                    put("bill_no", row.value.billNo); put("bill_key", SearchText.billKey(row.value.billNo))
+                    put("bill_no", row.value.billNo); put("number_key", SearchText.billKey(row.value.billNo))
                     put("bill_date", row.value.billDate); put("amount", row.value.amount)
                     put("lr_no", row.value.lrNo); put("cd_percent", row.value.cdPercent); put("cd_amount", row.value.cdAmount)
                     put("items", BillSql.itemsToText(row.value.items))
@@ -511,8 +542,7 @@ class OrderRepository(
                     put("updated_at", row.clientUpdatedAt); put("is_deleted", 0); put("sync_pending", 0)
                 }
                 if (db.update("bills", values, "id = ?", arrayOf(row.id)) == 0) {
-                    values.put("id", row.id); values.put("created_at", row.clientUpdatedAt)
-                    // Ignored if the same bill number already exists here under another id.
+                    values.put("id", row.id); values.put("bill_key", row.id); values.put("created_at", row.clientUpdatedAt)
                     if (db.insertWithOnConflict("bills", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) continue
                 }
                 changed++

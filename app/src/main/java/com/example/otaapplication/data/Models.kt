@@ -118,6 +118,9 @@ data class Bill(
 }
 
 /** Editable details of a bill (everything except its number). */
+/** A bill offered when typing a bill number, with its supplier (its own, else its orders'). */
+data class BillSuggestion(val bill: Bill, val supplier: String)
+
 data class BillDetails(
     val billDate: LocalDate? = null,
     val amount: Double? = null,

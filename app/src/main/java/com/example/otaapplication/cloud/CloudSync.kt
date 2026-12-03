@@ -128,6 +128,13 @@ class CloudSync private constructor(private val context: Context) {
 
     init {
         _status.value.usage?.let { GstSetting.percent = it.gstPercent }
+        // Before 2.0.10 a pulled bill was skipped when another supplier's bill had its number here:
+        // read bills and what hangs off them once more.
+        val cursorPrefs = DataSet.cursorPrefs(context)
+        if (!cursorPrefs.getBoolean(KEY_BILLS_REPULLED, false)) {
+            listOf(OrderTable.BILLS.name, OrderTable.LINKS.name, OrderTable.ADVICE_LINES.name).forEach { orderCursors.set(it, null) }
+            cursorPrefs.edit().putBoolean(KEY_BILLS_REPULLED, true).apply()
+        }
     }
 
     private val _catalogChanges = MutableStateFlow(0)
@@ -510,6 +517,7 @@ class CloudSync private constructor(private val context: Context) {
         private const val KEY_USAGE = "cloud_usage"
         private const val KEY_USAGE_CHECKED = "cloud_usage_checked_at"
         private const val KEY_STORAGE_FULL = "cloud_storage_full"
+        private const val KEY_BILLS_REPULLED = "bills_repulled_2_0_10"
         /** "production" or "test": whose data this phone holds ([OtaAccounts.dataMode]). */
         private const val KEY_DATA_MODE = DataSet.KEY_DATA_MODE
         /** How often a known staff code is checked again (codes rarely change). */

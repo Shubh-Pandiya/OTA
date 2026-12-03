@@ -84,9 +84,17 @@ for older app versions but is always `false`.
 | `ota_deletions` | tombstones: id, tbl, client_updated_at (delete time on the device), updated_at. Read-only for clients; written by `ota_delete_rows`. See *Deleting*. |
 | `app_settings` | single row (`id = true`): storage_limit_mb (500), warn_percent (80), gst_percent (5); retention_days is pinned to 7 by a trigger (`20261124000000_fixed_retention.sql`) and no longer a setting |
 
-Bill and link ids are deterministic, so the same bill typed on two devices is one row:
+Bill and link ids are deterministic, so the same bill typed on two devices is one row. A bill is one
+supplier's bill number in one financial year, so two suppliers' bill "123" (even with the same date
+and buyer) are two rows:
 
-- `bills.id = UUID.nameUUIDFromBytes("ota-bill:" + billKey)`
+- `bills.id = UUID.nameUUIDFromBytes("ota-bill2:" + supplierKey + "|" + billKey + "|" + fy)` (test
+  rows: `"ota-test-bill2:"`), from phone 2.0.10 / desktop 1.16.0. `supplierKey` is `PartyMatch.core`
+  of the supplier (first line, lower-cased, no punctuation, honorifics or company suffixes) with spaces
+  removed; `fy` is the start year of the bill date's financial year (today's when there is no date).
+- Bills made earlier keep their old id, `UUID.nameUUIDFromBytes("ota-bill:" + billKey)`; ids are never
+  rekeyed. Clients find an existing bill by number, then supplier and financial year (a blank supplier
+  or date matches any), not by recomputing the id. Older apps still merge same-number bills.
 - `order_bills.id = UUID.nameUUIDFromBytes("ota-link:" + orderId + ":" + billId)`
 - `advice_lines.id = UUID.nameUUIDFromBytes("ota-advice-line:" + adviceId + ":" + billId)` (a bill
   appears at most once per advice)

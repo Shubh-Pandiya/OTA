@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -169,10 +170,10 @@ private class OrderPhone(cloud: OrderCloudApi, var now: Long, val day: LocalDate
         }!!.id
 
     /** Saves a new order the way the form does: number from the allocator, entry in the history. */
-    fun newOrder(code: Int, buyer: String, particulars: String = "Shirting"): String {
+    fun newOrder(code: Int, buyer: String, particulars: String = "Shirting", supplier: String = "Raymond\nMumbai"): String {
         val uuid = UUID.randomUUID().toString()
         numbers.assign(code) { offerNo ->
-            local.history.upsert(OrderJson.historyEntry(order(offerNo, buyer, particulars), uuid, "", null))
+            local.history.upsert(OrderJson.historyEntry(order(offerNo, buyer, particulars, supplier), uuid, "", null))
             local.reindex()
         }
         return uuid
@@ -192,8 +193,8 @@ private class OrderPhone(cloud: OrderCloudApi, var now: Long, val day: LocalDate
     }
 
     companion object {
-        fun order(offerNo: String, buyer: String, particulars: String) = OrderFormData(
-            date = "07-11-2026", offerNo = offerNo, buyer = buyer, supplier = "Raymond\nMumbai",
+        fun order(offerNo: String, buyer: String, particulars: String, supplier: String = "Raymond\nMumbai") = OrderFormData(
+            date = "07-11-2026", offerNo = offerNo, buyer = buyer, supplier = supplier,
             items = listOf(OrderItem("1", particulars, "120 m", "245"), OrderItem("2", "Suiting", "60 m", "410")),
             remarks = "Urgent"
         )
@@ -267,6 +268,33 @@ class OrderSyncTest {
         assertEquals(1, cloud.tables.getValue("order_bills").size)
         assertEquals(1, a.repo.billsForOrder(o1).size)
         assertEquals(1, b.repo.billsForOrder(o1).size)
+    }
+
+    @Test
+    fun sameNumberFromTwoSuppliersStaysTwoBills() {
+        val day = LocalDate.of(2026, 11, 7)
+        val raymond = a.newOrder(1, "Ram")
+        val arvind = b.newOrder(1, "Ram", supplier = "Arvind Ltd")
+        a.repo.attachBill(listOf(raymond), "123", BillDetails(day, 1_000.0))
+        b.repo.attachBill(listOf(arvind), "123", BillDetails(day, 2_000.0))
+        // A third supplier's 123, typed from the paper bill with no order.
+        b.repo.saveBill(null, "123", BillDetails(day, 3_000.0, buyer = "Ram", supplier = "Laxmi Fabrics"), emptyList())
+        a.syncNow(); b.syncNow(); a.syncNow()
+        assertEquals(3, cloud.tables.getValue("bills").size)
+        for (phone in listOf(a, b)) {
+            assertEquals(listOf(1_000.0), phone.repo.billsForOrder(raymond).map { it.amount })
+            assertEquals(listOf(2_000.0), phone.repo.billsForOrder(arvind).map { it.amount })
+            assertEquals(3, phone.repo.suggestBills("123").size)
+        }
+        // Another Raymond order joins Raymond's 123, and the picker offers only that one.
+        val raymond2 = b.newOrder(1, "Ram", supplier = "M/s Raymond")
+        assertEquals(listOf("Raymond"), b.repo.suggestBills("123", listOf(raymond2)).map { com.example.otaapplication.data.SearchText.firstLine(it.supplier) })
+        val joined = b.repo.attachBill(listOf(raymond2), "123")
+        assertEquals(a.repo.billsForOrder(raymond).single().id, joined.id)
+        // The same supplier's number can't be typed in twice.
+        assertThrows(IllegalArgumentException::class.java) {
+            a.repo.saveBill(null, "123", BillDetails(day, 1.0, buyer = "Ram", supplier = "Arvind Ltd"), emptyList())
+        }
     }
 
     @Test

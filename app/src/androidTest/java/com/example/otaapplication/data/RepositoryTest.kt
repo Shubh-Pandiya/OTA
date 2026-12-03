@@ -122,10 +122,12 @@ class RepositoryTest {
         assertEquals(listOf("b", "a"), orders.search(OrderQuery(status = BillStatusFilter.RECEIVED)).map { it.id })
         assertEquals(OrderCounts(total = 3, pending = 1), orders.counts(OrderQuery()))
         assertEquals(OrderCounts(total = 2, pending = 1), orders.counts(OrderQuery(text = "ram")))
-        assertEquals(listOf("inv-101"), orders.suggestBills("101").map { it.billNo })
+        assertEquals(listOf("inv-101"), orders.suggestBills("101").map { it.bill.billNo })
         // Bills already on every target order aren't suggested again.
         assertTrue(orders.suggestBills("inv", forOrders = listOf("a")).isEmpty())
-        assertEquals(listOf("INV-102"), orders.suggestBills("inv", forOrders = listOf("b")).map { it.billNo })
+        // INV-102 is Mafatlal's (order a); Raymond's order b isn't offered it.
+        assertTrue(orders.suggestBills("inv", forOrders = listOf("b")).isEmpty())
+        assertEquals(listOf("INV-102"), orders.suggestBills("102").map { it.bill.billNo })
         assertEquals(2, orders.suggestBills("inv", forOrders = listOf("a", "c")).size)
     }
 
@@ -145,8 +147,8 @@ class RepositoryTest {
         assertTrue(queuedDelete(single.id))
         assertEquals(listOf("c", "a"), orders.search(OrderQuery(status = BillStatusFilter.PENDING)).map { it.id })
 
-        // Re-attaching a retired bill number brings the same bill back.
-        assertEquals(single.id, orders.attachBill(listOf("a"), "inv-2").id)
+        // Re-attaching a retired bill number of the same supplier brings the same bill back.
+        assertEquals(single.id, orders.attachBill(listOf("b"), "inv-2").id)
         assertEquals(0, syncColumns("bills", single.id).second)
     }
 
@@ -249,6 +251,39 @@ class RepositoryTest {
             assertEquals(1, db.rawQuery("SELECT COUNT(*) FROM buyers", null).use { it.moveToFirst(); it.getInt(0) })
             assertEquals(0, db.rawQuery("SELECT COUNT(*) FROM suppliers", null).use { it.moveToFirst(); it.getInt(0) })
             assertEquals(listOf(Deletion("buyers", "b2", 7)), LocalDeletions.pending(db, 10))
+        } finally {
+            upgraded.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun upgradeToVersion12KeepsBillIdsAndLetsSuppliersShareNumbers() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "upgrade_v12_test.db"
+        context.deleteDatabase(name)
+        val legacy = SyncIds.legacyBill("77")
+        // A v11 database: bill_key held the bill number.
+        OtaDatabase(context, name).apply { writableDatabase; close() }
+        net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+            context.getDatabasePath(name).path, com.example.otaapplication.security.EncryptedDb.keyFor(context, name), null,
+            net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null
+        ).use { db ->
+            db.execSQL("DROP INDEX idx_bills_number")
+            db.execSQL("ALTER TABLE bills DROP COLUMN number_key")
+            db.execSQL("INSERT INTO bills (id, bill_no, bill_key, amount, supplier, created_at, updated_at) VALUES ('$legacy', '77', '77', 500, 'Raymond', 1, 1)")
+            db.version = 11
+        }
+        val upgraded = OtaDatabase(context, name)
+        try {
+            val repo = OrderRepository(upgraded) { now }
+            assertEquals(OtaDatabase.VERSION, upgraded.readableDatabase.version)
+            assertEquals(listOf(legacy), repo.suggestBills("77").map { it.bill.id })
+            // Raymond's 77 is still that bill; another supplier's 77 is a new one.
+            assertTrue(runCatching { repo.saveBill(null, "77", BillDetails(amount = 1.0, buyer = "Ram", supplier = "Raymond"), emptyList()) }.isFailure)
+            val arvind = repo.saveBill(null, "77", BillDetails(amount = 2.0, buyer = "Ram", supplier = "Arvind"), emptyList())
+            assertTrue(arvind.id != legacy)
+            assertEquals(setOf(legacy, arvind.id), repo.suggestBills("77").map { it.bill.id }.toSet())
         } finally {
             upgraded.close()
             context.deleteDatabase(name)
