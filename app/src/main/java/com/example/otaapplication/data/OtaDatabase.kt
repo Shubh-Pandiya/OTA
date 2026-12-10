@@ -19,6 +19,14 @@ import com.example.otaapplication.security.EncryptedDb
 class OtaDatabase(context: Context, name: String? = DB_NAME) :
     SQLiteOpenHelper(context.applicationContext, name, EncryptedDb.keyFor(context, name), null, VERSION, 0, null, null, false) {
 
+    init {
+        // Party matching keeps catalog parties apart; it reads this data set's live names.
+        PartyMatch.useCatalog { type ->
+            readableDatabase.rawQuery("SELECT name FROM ${type.table} WHERE is_deleted = 0", null)
+                .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        }
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
     }
@@ -311,6 +319,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            PartyMatch.catalogChanged()
         }
     }
 

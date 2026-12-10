@@ -1,6 +1,7 @@
 package com.example.otaapplication.data
 
 import com.example.otaapplication.data.PartyBook.OrderState
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,6 +36,31 @@ class PartyBookTest {
         advice("P2", "Ram Textiles", "Arvind", 500.0, "A7"),
         advice("P3", "Shyam Garments", "Raymond Ltd", 50.0, "B2")
     )
+
+    @After
+    fun noCatalog() = PartyMatch.useCatalog(null)
+
+    @Test
+    fun catalogBuyersSharingWordsKeepTheirOwnBooks() {
+        val sajan = "Sajan Shree Aparels"
+        val sajanIndia = "Sajan Shree Aparels India Pvt Ltd"
+        PartyMatch.useCatalog { if (it == PartyType.BUYER) listOf(sajan, sajanIndia) else emptyList() }
+        val orders = listOf(order("S1", sajan, "Raymond Ltd", "77"), order("S2", "$sajanIndia\nSurat", "Raymond Ltd", "78"))
+        val bills = listOf(bill("77", sajan, "Raymond Ltd", 1000.0), bill("78", sajanIndia, "Raymond Ltd", 2500.0, settled = 500.0))
+        val advices = listOf(advice("P9", sajanIndia, "Raymond Ltd", 500.0, "78"))
+
+        val short = PartyBook.build(PartyType.BUYER, sajan, orders, bills, advices)
+        assertEquals(listOf("S1"), short.orders.map { it.order.orderNo })
+        assertEquals(listOf("77"), short.bills.map { it.bill.billNo })
+        assertEquals(emptyList<String>(), short.advices.map { it.advice.adviceNo })
+        assertEquals(1000.0, short.outstanding, 0.001)
+
+        val india = PartyBook.build(PartyType.BUYER, sajanIndia, orders, bills, advices)
+        assertEquals(listOf("S2"), india.orders.map { it.order.orderNo })
+        assertEquals(listOf("78"), india.bills.map { it.bill.billNo })
+        assertEquals(listOf("P9"), india.advices.map { it.advice.adviceNo })
+        assertEquals(2000.0, india.outstanding, 0.001)
+    }
 
     @Test
     fun buyerBookShowsEachOrderWithItsBillStatus() {

@@ -239,6 +239,27 @@ class StoresTest {
     }
 
     @Test
+    fun catalogBuyersSharingWordsStayApartInAdvicePicker() {
+        val catalog = com.ota.desktop.data.CatalogStore(db)
+        try {
+            catalog.save(com.example.otaapplication.data.Party(type = com.example.otaapplication.data.PartyType.BUYER, name = "Sajan Shree Aparels"))
+            val short = numbered(order(buyer = "Sajan Shree Aparels", supplier = "Arvind"))
+            val india = numbered(order(buyer = "Sajan Shree Aparels India Pvt Ltd\nSurat", supplier = "Arvind"))
+            orders.attachBill(listOf(short.id), "S-1", BillDetails(amount = 100.0))
+            orders.attachBill(listOf(india.id), "S-2", BillDetails(amount = 200.0))
+            // With only the short name in the catalog, the longer name is taken for it, as before.
+            assertEquals(listOf("S-1", "S-2"), payments.pairBills("Sajan Shree Aparels", "Arvind").map { it.bill.billNo }.sorted())
+
+            // Once both are catalog buyers they never share bills.
+            catalog.save(com.example.otaapplication.data.Party(type = com.example.otaapplication.data.PartyType.BUYER, name = "Sajan Shree Aparels India Pvt Ltd"))
+            assertEquals(listOf("S-1"), payments.pairBills("Sajan Shree Aparels", "Arvind").map { it.bill.billNo })
+            assertEquals(listOf("S-2"), payments.pairBills("Sajan Shree Aparels India Pvt Ltd", "Arvind").map { it.bill.billNo })
+        } finally {
+            com.example.otaapplication.data.PartyMatch.useCatalog(null)
+        }
+    }
+
+    @Test
     fun billTransportIsSavedSuggestedAndSearchable() {
         val o = numbered()
         val b = orders.attachBill(listOf(o.id), "TR-1", BillDetails(amount = 100.0, transport = "VRL Logistics"))

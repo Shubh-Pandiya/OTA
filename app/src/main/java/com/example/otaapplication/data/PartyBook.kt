@@ -66,8 +66,8 @@ object PartyBook {
         }
     }
 
-    /** Whether [text] (an order's or bill's name field) is the party called [name]. */
-    fun matches(name: String, text: String): Boolean = PartyMatch.matches(name, SearchText.firstLine(text))
+    /** Whether [text] (an order's or bill's name field) is the [type] party called [name]. */
+    fun matches(type: PartyType, name: String, text: String): Boolean = PartyMatch.matches(name, SearchText.firstLine(text), type)
 
     /**
      * One word of [name] to narrow a database search before [matches] decides: the longest word of
@@ -82,18 +82,20 @@ object PartyBook {
         val buyerSide = type == PartyType.BUYER
         fun own(buyer: String, supplier: String) = if (buyerSide) buyer else supplier
         fun other(buyer: String, supplier: String) = SearchText.firstLine(if (buyerSide) supplier else buyer)
+        val otherType = if (buyerSide) PartyType.SUPPLIER else PartyType.BUYER
 
-        val billEntries = bills.filter { matches(name, own(it.buyer, it.supplier)) }
+        val billEntries = bills.filter { matches(type, name, own(it.buyer, it.supplier)) }
             .map { BillEntry(it, other(it.buyer, it.supplier)) }
             .sortedWith(compareByDescending<BillEntry> { it.bill.billDate ?: LocalDate.MIN }.thenByDescending { it.bill.billNo })
         val byNumber = billEntries.groupBy { SearchText.billKey(it.bill.billNo) }
         // A bill number is the supplier's own: when two suppliers used the same one, take the one with this counterparty.
         fun billsFor(numbers: List<String>, other: String): List<BillEntry> = numbers.mapNotNull { no ->
             val same = byNumber[SearchText.billKey(no)].orEmpty()
-            same.firstOrNull { PartyMatch.matches(it.other, other) } ?: same.singleOrNull()
+            same.firstOrNull { PartyMatch.matches(it.other, other, otherType) }
+                ?: same.singleOrNull()?.takeUnless { PartyMatch.separateParties(it.other, other, otherType) }
         }.distinctBy { it.bill.id }
 
-        val orderEntries = orders.filter { matches(name, own(it.buyer, it.supplier)) }.map { o ->
+        val orderEntries = orders.filter { matches(type, name, own(it.buyer, it.supplier)) }.map { o ->
             val otherName = other(o.buyer, o.supplier)
             val found = billsFor(o.billNos, otherName).map { it.bill }
             val state = when {
@@ -106,7 +108,7 @@ object PartyBook {
             OrderEntry(o, otherName, found, state)
         }.sortedWith(compareByDescending<OrderEntry> { it.order.day }.thenByDescending { it.order.orderNo })
 
-        val adviceEntries = advices.filter { matches(name, own(it.buyer, it.supplier)) }.map { a ->
+        val adviceEntries = advices.filter { matches(type, name, own(it.buyer, it.supplier)) }.map { a ->
             val otherName = other(a.buyer, a.supplier)
             AdviceEntry(a, otherName, billsFor(a.billNos, otherName).any { it.open })
         }.sortedWith(compareByDescending<AdviceEntry> { it.advice.payDate ?: LocalDate.MIN }.thenByDescending { it.advice.adviceNo })

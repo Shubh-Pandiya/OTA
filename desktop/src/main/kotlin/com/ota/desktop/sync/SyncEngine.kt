@@ -19,6 +19,7 @@ import com.example.otaapplication.data.OtaAccounts
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentAdvice
 import com.example.otaapplication.data.PendingRow
+import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.SyncIds
 import com.ota.desktop.data.CatalogStore
 import com.ota.desktop.data.Deletions
@@ -124,6 +125,7 @@ class SyncEngine(
         db.schema = if (test) Db.TEST else Db.PRODUCTION
         SyncIds.testMode = test
         if (test) splitTestTables()
+        PartyMatch.catalogChanged()
     }
 
     /**

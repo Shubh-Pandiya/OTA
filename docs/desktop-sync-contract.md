@@ -89,9 +89,11 @@ supplier's bill number in one financial year, so two suppliers' bill "123" (even
 and buyer) are two rows:
 
 - `bills.id = UUID.nameUUIDFromBytes("ota-bill2:" + supplierKey + "|" + billKey + "|" + fy)` (test
-  rows: `"ota-test-bill2:"`), from phone 2.0.10 / desktop 1.16.0. `supplierKey` is `PartyMatch.core`
-  of the supplier (first line, lower-cased, no punctuation, honorifics or company suffixes) with spaces
-  removed; `fy` is the start year of the bill date's financial year (today's when there is no date).
+  rows: `"ota-test-bill2:"`), from phone 2.0.10 / desktop 1.16.0. `supplierKey` is
+  `PartyMatch.identityKey(supplier, SUPPLIER)`: the `PartyMatch.core` (first line, lower-cased, no
+  punctuation, honorifics or company suffixes) with spaces removed, of the catalog supplier the name
+  belongs to (from 2.0.11 / 1.16.1), else of the name itself; two catalog suppliers with the same core
+  add `"~" + partyKey`; `fy` is the start year of the bill date's financial year (today's when there is no date).
 - Bills made earlier keep their old id, `UUID.nameUUIDFromBytes("ota-bill:" + billKey)`; ids are never
   rekeyed. Clients find an existing bill by number, then supplier and financial year (a blank supplier
   or date matches any), not by recomputing the id. Older apps still merge same-number bills.
@@ -193,7 +195,12 @@ when its last order is detached; a bill without them is deleted then (unless it 
 Party names are matched forgivingly (`data/PartyMatch.kt`, shared by both apps): only the first
 line counts, case, spacing, punctuation, `&`/"and", a leading "M/s" and trailing "Pvt / Ltd / Co"
 are ignored, Shree/Shri/Sri are the same, and a name that starts with the other's words (e.g.
-"Shyam Garments Surat" vs "Shyam Garments") is a close match. The advice bill picker lists the
+"Shyam Garments Surat" vs "Shyam Garments") is a close match. From phone 2.0.11 / desktop 1.16.1
+the buyer/supplier catalog decides first: a name belongs to the catalog party with the same name,
+else the same core, else the longest catalog name it starts with, else the catalog name it is the
+start of (several hits: ambiguous). Names owned by different catalog parties, or one owned and one
+ambiguous, never match ("Sajan Shree Aparels" vs "Sajan Shree Aparels India Pvt Ltd"); names outside
+the catalog keep the forgiving rule. The advice bill picker lists the
 pair's unpaid bills (exact and close), and "Search all unpaid bills" can add any other bill: when its
 parties differ, the app warns and asks before adding. An advice can hold many bills and a bill can
 be paid by many advices; a bill's balance due subtracts every live advice line (paid + CD + goods

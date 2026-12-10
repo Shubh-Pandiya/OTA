@@ -167,7 +167,7 @@ class OrderRepository(
             arrayOf(SearchText.containsPattern(token)) + targets.toTypedArray()
         ).use { c ->
             generateSequence { if (c.moveToNext()) BillSuggestion(c.toBill(), c.getString(BillSql.COUNT)) else null }
-                .filter { supplier.isBlank() || it.supplier.isBlank() || PartyMatch.matches(it.supplier, supplier) }
+                .filter { supplier.isBlank() || it.supplier.isBlank() || PartyMatch.matches(it.supplier, supplier, PartyType.SUPPLIER) }
                 .take(limit).toList()
         }
     }

@@ -21,6 +21,7 @@ import com.ota.desktop.db.EmbeddedDb
 import com.ota.desktop.db.Kv
 import com.ota.desktop.export.DataExport
 import com.example.otaapplication.data.OtaAccounts
+import com.example.otaapplication.data.PartyMatch
 import com.ota.desktop.sync.CloudSettings
 import com.ota.desktop.sync.StaffProfile
 import com.ota.desktop.sync.SyncEngine
@@ -120,6 +121,8 @@ class AppContext internal constructor(
     private var started = false
 
     private fun changed() {
+        // Cheap: the catalog index is rebuilt on next use; sync rounds can remove parties outside CatalogStore.
+        PartyMatch.catalogChanged()
         _revision.update { it + 1 }
         if (started) scheduler.poke()
     }

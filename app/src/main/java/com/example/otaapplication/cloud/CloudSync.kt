@@ -9,6 +9,7 @@ import com.example.otaapplication.AdvicePdf
 import com.example.otaapplication.OrderFiles
 import com.example.otaapplication.OrderNumberAllocator
 import com.example.otaapplication.data.CatalogRepository
+import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.DataSet
 import com.example.otaapplication.data.GstSetting
 import com.example.otaapplication.data.PaymentMath
@@ -359,7 +360,10 @@ class CloudSync private constructor(private val context: Context) {
                 }
                 val deleted = part { deletions.syncAll() }
                 val removed = deleted?.removed.orEmpty()
-                if (PartyType.entries.any { (removed[it.table] ?: 0) > 0 }) _catalogChanges.update { it + 1 }
+                if (PartyType.entries.any { (removed[it.table] ?: 0) > 0 }) {
+                    PartyMatch.catalogChanged()
+                    _catalogChanges.update { it + 1 }
+                }
                 if (removed.keys.any { it in ORDER_TABLES }) _orderChanges.update { it + 1 }
                 val (result, orderResult) = coroutineScope {
                     // Deletes are done: now every table's changes are read in parallel and applied in order.

@@ -133,13 +133,13 @@ object BillIdentity {
     /** An existing bill with the wanted number: its supplier (its own, else its orders') and date. */
     data class Candidate(val id: String, val supplier: String, val billDate: LocalDate?, val deleted: Boolean)
 
-    fun supplierKey(supplier: String): String = PartyMatch.core(supplier).replace(" ", "")
+    fun supplierKey(supplier: String): String = PartyMatch.identityKey(supplier, PartyType.SUPPLIER)
 
     /** Start year of the financial year of [date]: 2026 for 1 Apr 2026 to 31 Mar 2027. */
     fun fy(date: LocalDate): Int = if (date.monthValue >= 4) date.year else date.year - 1
 
     fun same(supplierA: String, dateA: LocalDate?, supplierB: String, dateB: LocalDate?): Boolean {
-        val suppliers = supplierA.isBlank() || supplierB.isBlank() || PartyMatch.matches(supplierA, supplierB)
+        val suppliers = supplierA.isBlank() || supplierB.isBlank() || PartyMatch.matches(supplierA, supplierB, PartyType.SUPPLIER)
         return suppliers && (dateA == null || dateB == null || fy(dateA) == fy(dateB))
     }
 
@@ -147,7 +147,7 @@ object BillIdentity {
     fun pick(candidates: List<Candidate>, supplier: String, billDate: LocalDate?): Candidate? =
         candidates.filter { same(it.supplier, it.billDate, supplier, billDate) }
             .sortedWith(
-                compareByDescending<Candidate> { PartyMatch.level(it.supplier, supplier) }
+                compareByDescending<Candidate> { PartyMatch.level(it.supplier, supplier, PartyType.SUPPLIER) }
                     .thenBy { it.deleted }
                     .thenByDescending { it.billDate != null && billDate != null }
                     .thenBy { it.id }

@@ -79,6 +79,7 @@ class CatalogRepository(
                 clean
             }
         }
+        PartyMatch.catalogChanged()
         onLocalChange?.invoke()
         return saved
     }
@@ -87,6 +88,7 @@ class CatalogRepository(
         val db = helper.writableDatabase
         // Gone for good here; the cloud and other devices are told on the next sync.
         db.inTransaction { LocalDeletions.delete(db, type.table, id, nextEditTime(db, type, id)) }
+        PartyMatch.catalogChanged()
         onLocalChange?.invoke()
     }
 
@@ -95,7 +97,10 @@ class CatalogRepository(
         if (rows.isEmpty()) return 0
         val db = helper.writableDatabase
         val removed = db.inTransaction { rows.count { LocalDeletions.applyRemote(db, it.table, it.id, it.at) } }
-        if (removed > 0) onLocalChange?.invoke()
+        if (removed > 0) {
+            PartyMatch.catalogChanged()
+            onLocalChange?.invoke()
+        }
         return removed
     }
 
@@ -133,7 +138,7 @@ class CatalogRepository(
                     else -> false
                 }
             }
-        }
+        }.also { if (it > 0) PartyMatch.catalogChanged() }
     }
 
     /** Records the server's answer to a push. Returns how many local rows changed content. */
@@ -153,7 +158,7 @@ class CatalogRepository(
                     else -> false
                 }
             }
-        }
+        }.also { if (it > 0) PartyMatch.catalogChanged() }
     }
 
     private fun syncMeta(db: SQLiteDatabase, type: PartyType, id: String): LocalSyncMeta? =

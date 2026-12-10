@@ -3,6 +3,7 @@ package com.ota.desktop.data
 import com.example.otaapplication.data.BankDetails
 import com.example.otaapplication.data.LocalSyncMeta
 import com.example.otaapplication.data.Party
+import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PendingParty
 import com.example.otaapplication.data.RemoteParty
@@ -20,6 +21,15 @@ import java.util.UUID
 
 /** Buyers and suppliers. Same rules as the phone: soft delete, last write wins by edit time. */
 class CatalogStore(private val db: Db, private val onChange: () -> Unit = {}) {
+    init {
+        // Party matching keeps catalog parties apart; it reads the open data set's live names.
+        PartyMatch.useCatalog { type -> db.read { c -> c.query("select name from ${type.table} where not deleted") { it.getString(1) } } }
+    }
+
+    private fun changed() {
+        PartyMatch.catalogChanged()
+        onChange()
+    }
 
     fun list(type: PartyType, query: String = ""): List<Party> {
         val (where, args) = tokenFilter(query)
@@ -78,12 +88,12 @@ class CatalogStore(private val db: Db, private val onChange: () -> Unit = {}) {
                 clean
             }
         }
-        onChange()
+        changed()
         return saved
     }
 
     fun delete(type: PartyType, id: String) {
-        if (db.tx { c -> Deletions.delete(c, type.table, id) }) onChange()
+        if (db.tx { c -> Deletions.delete(c, type.table, id) }) changed()
     }
 
     // ------------------------------------------------------------------ sync
@@ -109,7 +119,7 @@ class CatalogStore(private val db: Db, private val onChange: () -> Unit = {}) {
                 else -> false
             }
         }
-    }.also { if (it > 0) onChange() }
+    }.also { if (it > 0) changed() }
 
     fun applyPushResult(type: PartyType, sent: List<PendingParty>, returned: List<RemoteParty>): Int = db.tx { c ->
         val sentAt = sent.associate { it.party.id to it.updatedAt }
@@ -124,7 +134,7 @@ class CatalogStore(private val db: Db, private val onChange: () -> Unit = {}) {
                 else -> false
             }
         }
-    }.also { if (it > 0) onChange() }
+    }.also { if (it > 0) changed() }
 
     private fun meta(c: Connection, type: PartyType, id: String): LocalSyncMeta? =
         c.one("select client_updated_at, sync_pending from ${type.table} where id = ?::uuid", id) { LocalSyncMeta(it.getLong(1), it.getBoolean(2)) }
