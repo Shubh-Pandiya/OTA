@@ -2,6 +2,7 @@ package com.example.otaapplication
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -30,7 +31,12 @@ import androidx.compose.ui.unit.dp
 import com.example.otaapplication.cloud.CloudStatus
 import com.example.otaapplication.data.HomeStats
 import com.example.otaapplication.data.SearchText
+import com.example.otaapplication.ui.FestiveGreeting
+import com.example.otaapplication.ui.Festivals
 import com.example.otaapplication.ui.RoamingCat
+import com.example.otaapplication.ui.colors
+import com.example.otaapplication.ui.festiveBrush
+import com.example.otaapplication.ui.rememberToday
 import com.example.otaapplication.ui.WeatherCard
 import com.example.otaapplication.ui.icons.*
 import com.example.otaapplication.weather.WeatherView
@@ -81,7 +87,13 @@ fun HomeScreen(
     catActive: Boolean = true,
     reduceMotion: Boolean = false
 ) {
-    Box(Modifier.fillMaxSize()) {
+    // Festivals tint the background a shade and dress the cat, from two days before until the day ends.
+    val today = rememberToday()
+    val festival = remember(today) { Festivals.on(today) }
+    val plain = MaterialTheme.colorScheme.background
+    val tintTop by animateColorAsState(festival?.motif?.colors?.tintTop ?: plain, tween(900), label = "festiveTop")
+    val tintBottom by animateColorAsState(festival?.motif?.colors?.tint ?: plain, tween(900), label = "festiveBottom")
+    Box(Modifier.fillMaxSize().background(festiveBrush(plain, tintTop, tintBottom))) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 LazyColumn(
@@ -89,6 +101,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (festival != null) item(key = "festival") { FestiveGreeting(festival, today) }
                     item(key = "today") { Reveal(0) { TodayCard(refreshKey) } }
                     item(key = "weather") {
                         Reveal(1) {
@@ -98,7 +111,7 @@ fun HomeScreen(
                                 weather = weather.weather,
                                 note = weather.note,
                                 greeting = staffName?.let { "$greeting, $it" } ?: greeting,
-                                date = remember { LocalDate.now().format(homeDateFormat) },
+                                date = remember(today) { today.format(homeDateFormat) },
                                 onClick = actions.weather,
                                 modifier = Modifier.fillMaxWidth()
                             ) { SyncChip(cloudStatus, actions.sync) }
@@ -109,7 +122,7 @@ fun HomeScreen(
                     item(key = "insights") { Reveal(4) { InsightsLink(stats, actions.insights) } }
                 }
                 // Cards scrolling down fade into the cat's floor instead of being cut off.
-                val bg = MaterialTheme.colorScheme.background
+                val bg = tintBottom
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -121,7 +134,7 @@ fun HomeScreen(
             // The cat's own floor: its body never covers a card, only a jump or a "Meow!" briefly does.
             Spacer(Modifier.fillMaxWidth().height(CAT_FLOOR))
         }
-        RoamingCat(active = catActive, reduceMotion = reduceMotion, modifier = Modifier.fillMaxSize(), floor = 3.dp, catWidth = 58.dp)
+        RoamingCat(active = catActive, reduceMotion = reduceMotion, modifier = Modifier.fillMaxSize(), floor = 3.dp, catWidth = 58.dp, motif = festival?.motif)
     }
 }
 

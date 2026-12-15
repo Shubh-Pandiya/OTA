@@ -211,6 +211,10 @@ class MainActivity : ComponentActivity() {
     private var homeRequest by mutableIntStateOf(0)
 
     private fun takeHomeRequest(intent: Intent?) {
+        // Debug builds only, for screenshots: adb shell am start -S -n … --es festive_date 2026-12-25
+        if (BuildConfig.DEBUG) intent?.getStringExtra("festive_date")?.let {
+            com.example.otaapplication.ui.Festivals.debugToday = runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+        }
         if (intent?.getBooleanExtra(Reminders.EXTRA_OPEN_HOME, false) == true) {
             intent.removeExtra(Reminders.EXTRA_OPEN_HOME)
             homeRequest++

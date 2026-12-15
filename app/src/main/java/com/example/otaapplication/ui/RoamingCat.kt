@@ -112,6 +112,8 @@ fun RoamingCat(
     modifier: Modifier = Modifier,
     floor: Dp = 0.dp,
     catWidth: Dp = 60.dp,
+    /** A festival's small touch: a hat, a garland, a kite… Null for the everyday cat. */
+    motif: FestiveMotif? = null,
     state: CatState = remember { CatState() }
 ) {
     val haptics = LocalHapticFeedback.current
@@ -170,7 +172,7 @@ fun RoamingCat(
                 .offset { IntOffset(state.x.roundToInt(), 0) }
                 .size(catWidth, boxHeight + 30.dp)
         ) {
-            Canvas(Modifier.align(Alignment.BottomCenter).size(catWidth, boxHeight)) { drawCat(state) }
+            Canvas(Modifier.align(Alignment.BottomCenter).size(catWidth, boxHeight)) { drawCat(state, motif) }
             // The touch target is only the cat's body, not the empty space above it.
             Box(
                 Modifier
@@ -251,7 +253,7 @@ private suspend fun jump(state: CatState, height: Float) {
     state.hop = 0f
 }
 
-private fun DrawScope.drawCat(s: CatState) {
+private fun DrawScope.drawCat(s: CatState, motif: FestiveMotif?) {
     val u = size.width / UNITS_W
     val ground = UNITS_CAT_H + UNITS_JUMP
     val hopUnits = s.hop / u
@@ -265,14 +267,27 @@ private fun DrawScope.drawCat(s: CatState) {
     translate(top = (UNITS_JUMP - hopUnits) * u) {
         scale(if (s.facingRight) 1f else -1f, 1f, pivot = Offset(size.width / 2, 0f)) {
             scale(u, u, pivot = Offset.Zero) {
+                val anchors = motif?.let { anchors(s) }
+                if (anchors != null) festiveBehind(motif, anchors, s.clock)
                 when (s.pose) {
                     CatPose.WALK, CatPose.STAND -> standing(s, walking = s.pose == CatPose.WALK)
                     CatPose.SIT -> sitting(s)
                     CatPose.SLEEP -> sleeping(s)
                 }
+                if (anchors != null) festiveFront(motif, anchors, s.clock)
             }
         }
     }
+}
+
+/** Matches the head and body positions used by [standing], [sitting] and [sleeping]. */
+private fun anchors(s: CatState): CatAnchors = when (s.pose) {
+    CatPose.WALK, CatPose.STAND -> {
+        val bob = if (s.pose == CatPose.WALK) sin(s.stride * 2) * 0.7f else 0f
+        CatAnchors(Offset(50f, 16.5f + bob), Offset(29.5f, 27f + bob), 55f, 170f, Offset(60f, 44f), Offset(20f, 22f + bob))
+    }
+    CatPose.SIT -> CatAnchors(Offset(40f, 12.5f), Offset(27f, 34f), 30f, 150f, Offset(51.5f, 44f), Offset(22f, 28f))
+    CatPose.SLEEP -> CatAnchors(Offset(48f, 34.5f), Offset(30f, 36f), 105f, 215f, Offset(66f, 44f), Offset(18f, 30f))
 }
 
 private fun DrawScope.leg(x: Float, top: Float, footX: Float, footY: Float, color: Color) {
