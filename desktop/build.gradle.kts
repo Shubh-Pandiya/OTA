@@ -255,7 +255,7 @@ val copyShared by tasks.registering(Sync::class) {
             // Home: Open-Meteo client, the weather card and the roaming cat (Compose, common APIs only).
             "weather/Weather.kt", "ui/WeatherCard.kt", "ui/RoamingCat.kt",
             // The cat's festive accessories (only the phone passes a motif).
-            "ui/Festivals.kt", "ui/FestiveDecor.kt"
+            "ui/Festivals.kt", "ui/FestiveDecor.kt", "ui/FestiveProps.kt"
         )
     }
     into(sharedOut.map { it.dir("com/example/otaapplication") })

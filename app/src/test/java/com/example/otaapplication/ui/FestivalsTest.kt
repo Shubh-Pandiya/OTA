@@ -57,4 +57,11 @@ class FestivalsTest {
         assertTrue(Festivals.all.zipWithNext().all { (a, b) -> a.start < b.start })
         assertTrue(Festivals.all.all { !it.end.isBefore(it.start) })
     }
+
+    @Test
+    fun everyFestivalHasItsOwnProp() {
+        val shared = Festivals.all.groupBy { it.motif }.filterValues { list -> list.map { it.name }.distinct().size > 1 }
+        assertEquals(emptyMap<FestiveMotif, List<Festival>>(), shared)
+        assertEquals(FestiveMotif.entries.toSet(), Festivals.all.map { it.motif }.toSet())
+    }
 }

@@ -71,7 +71,8 @@ pictures are sealed with AES-GCM, using keys kept in the Android Keystore. Phone
 older version are converted once on first start.
 
 **Festive Home.** For each festival in `ui/Festivals.kt` (December 2026 – December 2027), the Home screen
-gets a light background tint, a short greeting and a small accessory on the cat. It shows from 2 days before
+gets its own light background tint, a short greeting and its own small prop by the cat (drawn in
+`ui/FestiveProps.kt`; no two festivals share one except Christmas). It shows from 2 days before
 the festival until its last day ends, using the phone's date. When festivals overlap, today's festival wins,
 otherwise the soonest upcoming one. Debug builds can preview a date with
 `adb shell am start -S -n com.ota.business/com.example.otaapplication.MainActivity --es festive_date 2027-10-29`.
