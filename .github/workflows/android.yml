@@ -69,6 +69,9 @@ jobs:
           elif [[ "$GITHUB_REF" == refs/tags/phone-v* && "${GITHUB_REF_NAME#phone-v}" != "$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match otaAndroidVersion=$version in gradle.properties"
             exit 1
+          elif [[ "$GITHUB_REF" == refs/tags/phone-v* && ! -s "app/release-notes/$version.md" ]]; then
+            echo "::error::Add app/release-notes/$version.md (what changed, in plain words) before releasing."
+            exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "flags=$flags" >> "$GITHUB_OUTPUT"
@@ -103,10 +106,18 @@ jobs:
           printf '%s' "$b64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
 
+      # Pushes to main and PRs: unit tests and a debug build only. The signed release APK is built
+      # only for a release tag.
       - name: Test and build
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+
+      - name: Test and build release
+        if: startsWith(github.ref, 'refs/tags/')
         run: ./gradlew ${{ steps.version.outputs.flags }} :app:testDebugUnitTest :app:assembleRelease --console=plain
 
       - name: Collect APK
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           version=${{ steps.version.outputs.version }}
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
@@ -129,6 +140,7 @@ jobs:
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           name: OTA-Business-Android
           path: out/*
