@@ -96,7 +96,8 @@ fun trimPgArchive(jar: File, outDir: File, windows: Boolean, log: (String) -> Un
         TarArchiveInputStream(XZInputStream(zip.getInputStream(txz).buffered())).use { tar ->
             while (true) {
                 val e = tar.nextEntry ?: break
-                val data = if (e.isFile) tar.readAllBytes() else null
+                // isFile is also true for symlinks (the Linux archive has them): keep those as links.
+                val data = if (e.isFile && !e.isSymbolicLink && !e.isLink) tar.readAllBytes() else null
                 before += data?.size ?: 0
                 if (keepPgEntry(e.name, windows)) items += Item(e, data)
             }
@@ -149,7 +150,7 @@ val trimPostgres by tasks.registering {
     inputs.files(source)
     inputs.property("windows", windows)
     // Bump when the keep/drop rules above change.
-    inputs.property("rules", 1)
+    inputs.property("rules", 2)
     outputs.dir(outDir)
     doLast { trimPgArchive(source.singleFile, outDir.get().asFile, windows) { logger.lifecycle(it) } }
 }
