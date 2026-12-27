@@ -26,6 +26,8 @@ import com.ota.desktop.ui.LockOverlay
 import com.ota.desktop.ui.NoticeDialog
 import com.ota.desktop.ui.Splash
 import com.ota.desktop.ui.UpdateDialog
+import com.ota.desktop.ui.WhatsNewDialog
+import com.ota.desktop.update.UpdateState
 import com.ota.desktop.ui.UpdatingScreen
 import com.ota.desktop.ui.takesOver
 import com.ota.desktop.backup.AutoBackup
@@ -86,6 +88,7 @@ fun main(args: Array<String>) {
                     }
                 }
                 opened.start()
+                if (!restoring) opened.whatsNew.onLaunch(freshInstall = firstRun)
                 app = opened
             } catch (e: EmbeddedDb.AlreadyRunning) {
                 error = e.message
@@ -157,6 +160,12 @@ fun main(args: Array<String>) {
                                 if (signedIn) AppShell(current) else SignInScreen(current)
                             }
                             UpdateDialog(current, quit)
+                            // After sign-in and the lock, and not on top of an update prompt.
+                            val notes by current.whatsNew.showing.collectAsState()
+                            notes?.let {
+                                val quiet = update is UpdateState.Idle || update is UpdateState.Checking || (update as? UpdateState.UpToDate)?.manual == false
+                                if (session != null && !locked && quiet) WhatsNewDialog(it) { current.whatsNew.done() }
+                            }
                             // Covers the signed-in screens (and any open dialog); signing in is a gate of its own.
                             if (locked && session != null) LockOverlay(current)
                         }

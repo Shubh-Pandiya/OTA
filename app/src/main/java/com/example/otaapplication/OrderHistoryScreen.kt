@@ -105,6 +105,9 @@ fun OrderHistoryScreen(
     onOrderOpened: () -> Unit = {},
     /** Called when the detail opened through [openOrder] closes. */
     onOpenedOrderClosed: () -> Unit = {},
+    /** Switches the list to this filter on arrival (the widget's "not billed" count opens PENDING). */
+    showStatus: BillStatusFilter? = null,
+    onStatusShown: () -> Unit = {},
     onOrderFocused: (OrderFormData, String?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -112,6 +115,15 @@ fun OrderHistoryScreen(
     var status by rememberSaveable { mutableStateOf(BillStatusFilter.ALL) }
     var fromDay by rememberSaveable { mutableStateOf<Long?>(null) }
     var toDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(showStatus) {
+        if (showStatus != null) {
+            status = showStatus
+            searchText = ""
+            fromDay = null
+            toDay = null
+            onStatusShown()
+        }
+    }
     var newestFirst by rememberSaveable { mutableStateOf(true) }
     var results by remember { mutableStateOf<List<OrderSummary>?>(null) }
     var counts by remember { mutableStateOf<OrderCounts?>(null) }

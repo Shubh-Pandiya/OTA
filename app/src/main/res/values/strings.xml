@@ -15,4 +15,6 @@
     <string name="hint_discount">Less / Discount</string>
     <string name="hint_margin">Side</string>
     <string name="btn_generate_pdf">Generate PDF Order</string>
+    <string name="widget_label">OTA today</string>
+    <string name="widget_description">Today\'s to-dos, orders not billed and bills overdue (counts only), quick buttons and the next festival</string>
 </resources>

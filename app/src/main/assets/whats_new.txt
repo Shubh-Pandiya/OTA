@@ -1,0 +1,11 @@
+# What's new in each phone release, shown once after updating. Plain language, a few short lines.
+# Every release adds its version here (the build fails without it). Newest at the top.
+
+2.0.14
+- Scan a paper bill: on a new bill, tap Camera or Gallery, check what was read, and it fills in for you.
+- Scanning gets better with each bill you correct for a supplier, and every staff phone learns from it.
+- Buyer pages show how many days the buyer usually takes to pay, and their oldest unpaid bill.
+- New home-screen widget: today's to-dos and reminders (late ones marked), how many orders are not billed and bills overdue, and the next festival.
+- The widget's buttons open New order, Add bill, Scan bill or New advice straight away. No amounts are shown on it.
+- This "What's new" note after every update.
+- The app lock PIN screen now also covers a form left open.

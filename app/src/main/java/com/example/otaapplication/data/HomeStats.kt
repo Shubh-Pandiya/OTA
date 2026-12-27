@@ -60,6 +60,8 @@ data class HomeStats(
                 .take(limit)
 
         val AGE_LABELS = listOf("0–30 days", "31–60 days", "61–90 days", "90+ days", "No bill date")
+        /** [ageIndex] of bills dated more than 90 days ago ("overdue"). */
+        const val OVER_90 = 3
 
         fun ageIndex(billDate: LocalDate?, today: LocalDate): Int {
             billDate ?: return 4
@@ -109,7 +111,7 @@ data class HomeStats(
                 recentOrders = recentOrders.take(listSize),
                 recentAdvices = advices.take(listSize),
                 pendingNumbers = pendingNumbers,
-                overdueBills = counts[3],
+                overdueBills = counts[OVER_90],
                 ordersByMonth = monthStarts(today).zip(ordersPerMonth) { m, n -> MonthValue(monthLabel(m), n.toDouble()) },
                 paidByMonth = monthStarts(today).map { m ->
                     val end = m.plusMonths(1)

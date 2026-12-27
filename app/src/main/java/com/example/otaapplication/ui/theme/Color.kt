@@ -33,3 +33,7 @@ val BillReceivedContainer = Color(0xFFDCF2E1)
 val OnBillReceivedContainer = Color(0xFF17562A)
 val BillPendingContainer = Color(0xFFFFEFD2)
 val OnBillPendingContainer = Color(0xFF6B4300)
+
+// Scanned bill fields: "not read" uses the bill-pending amber; "check this" is a calm blue.
+val ScanCheckContainer = Color(0xFFDDE6FA)
+val OnScanCheckContainer = Color(0xFF1C3A6E)

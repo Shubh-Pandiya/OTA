@@ -2,6 +2,7 @@ package com.ota.desktop.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import com.example.otaapplication.OrderNumber
 import com.example.otaapplication.data.Party
 import com.example.otaapplication.data.PartyBook
 import com.example.otaapplication.data.PartyType
+import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
 import com.ota.desktop.data.AdviceFilter
@@ -56,19 +58,25 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
     var openOnly by remember(party.id) { mutableStateOf(true) }
     var counterparty by remember(party.id) { mutableStateOf<PartyBook.Counterparty?>(null) }
     var editing by remember(party.id) { mutableStateOf(false) }
-    val book by rememberLoad<PartyBook.Book?>(null, party) {
+    val loaded by rememberLoad<Pair<PartyBook.Book, PaymentHabits.Habits?>?>(null, party) {
         // The longest word of the name narrows the queries; PartyBook then matches names exactly as the app does.
         val word = PartyBook.searchWord(party.name)
         val orders = app.orders.list(OrderFilter(text = word), limit = 100_000)
         val bills = app.payments.bills(BillFilter(text = word))
         val advices = app.payments.search(AdviceFilter(text = word))
-        PartyBook.build(
+        val book = PartyBook.build(
             party.type, party.name,
             orders.map { PartyBook.Order(it.id, it.orderNo, it.data.date, it.day?.let(SearchText::dayKey) ?: 0, it.data.buyer, it.data.supplier, it.billNos) },
             bills.map { PartyBook.BillItem(it.bill, it.buyer, it.supplier) },
             advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) }
         )
+        val habits = if (party.type != PartyType.BUYER) null else {
+            val own = book.bills.map { it.bill }
+            PaymentHabits.of(own, app.payments.settlements(own.map { it.id }))
+        }
+        book to habits
     }
+    val book = loaded?.first
     val otherType = if (party.type == PartyType.BUYER) PartyType.SUPPLIER else PartyType.BUYER
 
     Column(Modifier.fillMaxSize()) {
@@ -88,6 +96,7 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
                     val focus = remember(whole, counterparty) { whole.view(openOnly = false, counterparty = counterparty?.key) }
                     val shown = remember(whole, openOnly, counterparty) { whole.view(openOnly, counterparty?.key) }
                     Summary(focus)
+                    loaded?.second?.let { Spacer(Modifier.height(12.dp)); Habits(it) }
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip("Open only", openOnly) { openOnly = true }
@@ -132,6 +141,35 @@ private fun Summary(book: PartyBook.Book) {
         Stat("Not billed", book.unbilledOrders.toString(), Modifier.weight(0.9f), Brand.Blue)
         Stat("Billed", rupees(book.billed), Modifier.weight(1.5f))
         Stat("Advised paid", rupees(book.received), Modifier.weight(1.5f), Brand.Green)
+    }
+}
+
+/** How the buyer usually pays (full history on the desktop), with a gentle flag for slow payers. */
+@Composable
+private fun Habits(habits: PaymentHabits.Habits) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Stat(
+            "Usually pays in", habits.medianDays?.let(PaymentHabits::days) ?: "—", Modifier.weight(1.4f).fillMaxHeight(),
+            if ((habits.medianDays ?: 0) > PaymentHabits.SLOW_MEDIAN_DAYS) Brand.Amber else Color.Unspecified,
+            note = if (habits.basedOn == 0) "No bill settled in the last 12 months"
+            else "Median days from bill date to full payment · ${habits.basedOn} bill${if (habits.basedOn == 1) "" else "s"}, last 12 months"
+        )
+        Stat(
+            "Oldest open bill", habits.oldestOpenDays?.let(PaymentHabits::days) ?: "None", Modifier.weight(1f).fillMaxHeight(),
+            if ((habits.oldestOpenDays ?: 0) > PaymentHabits.SLOW_OPEN_DAYS) Brand.Amber else Color.Unspecified,
+            note = habits.oldestOpenBillNo?.let { "Bill $it" } ?: "All bills paid"
+        )
+        Panel(Modifier.weight(1f).fillMaxHeight(), padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("Payment habit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            if (habits.slow) Pill("Slow payer", Brand.Amber)
+            else Pill(if (habits.isEmpty) "Not enough records" else "Regular payer", if (habits.isEmpty) Brand.Blue else Brand.Green)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Slow: over ${PaymentHabits.SLOW_MEDIAN_DAYS} days usually, or a bill open over ${PaymentHabits.SLOW_OPEN_DAYS} days",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

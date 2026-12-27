@@ -60,7 +60,18 @@ Settings → App updates → Check* checks at once. *Update now* asks once to al
 It then syncs (offline, unsynced rows stay queued) and downloads `OTA-Business-<version>.apk`. Before
 handing the APK to Android's installer, it checks the size and SHA-256 against `SHA256SUMS.txt`, the same
 package, a newer version (no downgrades) and, for the new app, the release certificate
-`860a5773…8f55c3f0`. It is an in-place update, so everything on the phone stays.
+`860a5773…8f55c3f0`. It is an in-place update, so everything on the phone stays. On the first start after an
+update (after sign-in and the lock) a short *What's new* note lists that version's changes, combined
+newest first when versions were skipped; never after a fresh install. The last version shown is kept on
+the phone only; *App updates → What's new in this version* reopens it.
+
+**Home-screen widget.** *OTA today* (light theme) shows today's open to-dos and reminders (ones left from
+earlier days marked *Overdue*), the number of orders not billed (Orders → *Pending*) and of bills with money
+due for over 90 days (Bills → *Over 90 days*), each opening that list, and the next festival within 30 days.
+Counts only, never amounts or party names. The medium size adds *New order*, *Add bill*, *Scan bill* (opens
+the camera) and *New advice* buttons; the small size keeps two to-dos and the counts. Every tap goes through
+the app lock. It redraws after to-do, order or bill changes, after each sync and just after midnight (an
+alarm; no polling), and follows the signed-in data set, so the test login shows test data.
 
 **App lock.** *Sync Settings → Security → App lock* sets a 4–8 digit PIN (salted PBKDF2), with optional
 fingerprint unlock. The app locks on a cold start and after being away for the chosen time (30 s,
@@ -79,7 +90,8 @@ otherwise the soonest upcoming one. Debug builds can preview a date with
 
 **Releasing.**
 - *New app:* set `otaAndroidVersion` in `gradle.properties` (versionCode = major×10000 + minor×100 +
-  patch), add `app/release-notes/<version>.md`, push tag `phone-v<version>`. Signed with the release key
+  patch), add `app/release-notes/<version>.md` and a few plain-language lines for the version in
+  `app/src/main/assets/whats_new.txt` (shown once after updating; the unit tests fail without them), push tag `phone-v<version>`. Signed with the release key
   from the secrets `OTA_RELEASE_KEYSTORE_BASE64`, `OTA_RELEASE_KEYSTORE_PASSWORD`, `OTA_RELEASE_KEY_ALIAS`
   and `OTA_RELEASE_KEY_PASSWORD`.
 - *Old app (only if the move bridge ever needs a fix):* push `android-v<version>`. CI builds with
@@ -109,7 +121,9 @@ Done once by the owner.
    [`supabase/migrations/20261108000000_orders.sql`](supabase/migrations/20261108000000_orders.sql)
    and then
    [`supabase/migrations/20261109000000_payment_advice.sql`](supabase/migrations/20261109000000_payment_advice.sql).
-   All are safe to run again. (Until the latest file has been run, order sync shows
+   Then run the later files in `supabase/migrations/` in name order (the newest is
+   [`20261126000000_scan_profiles.sql`](supabase/migrations/20261126000000_scan_profiles.sql), the shared
+   bill-scan learning). All are safe to run again. (Until the latest file has been run, order sync shows
    "run the latest migration" and keeps changes on the phone.)
 4. **Add staff accounts.** **Authentication → Users → Add user → Create new user** → email + password,
    tick **Auto Confirm User** → **Create user**. Repeat for each staff member. Deleting a user here
@@ -372,4 +386,6 @@ realistic, unsynced and accounts data and updates in-app to a newer DMG from a l
 checks that every table is identical, with no duplicates and exactly one new backup, and that an older
 app put back refuses the data. Pushing a
 tag `desktop-v<version>` (version from `desktop/gradle.properties`) publishes the MSI, EXE, Mac DMG and `SHA256SUMS.txt`
-as a GitHub Release, using `desktop/release-notes/<version>.md` as the notes (shown in the app's update prompt).
+as a GitHub Release, using `desktop/release-notes/<version>.md` as the notes (shown in the app's update prompt). Every release also adds its
+version to `desktop/src/main/resources/whats_new.txt`: the "What's new" note shown once after updating (never
+after a fresh install, reopened from *Sync & Cloud*). The tests fail when the current version has no entry.

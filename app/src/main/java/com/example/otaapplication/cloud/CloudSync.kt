@@ -1,5 +1,6 @@
 package com.example.otaapplication.cloud
 
+import com.example.otaapplication.widget.HomeWidget
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -11,6 +12,7 @@ import com.example.otaapplication.OrderNumberAllocator
 import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.DataSet
+import com.example.otaapplication.data.ScanProfileStore
 import com.example.otaapplication.data.GstSetting
 import com.example.otaapplication.data.PaymentMath
 import com.example.otaapplication.data.AdviceImageFiles
@@ -100,6 +102,12 @@ class CloudSync private constructor(private val context: Context) {
             payments.advice(adviceId)?.let { runCatching { AdvicePdf.write(context, it) } }
         }
     )
+    val scanProfiles = ScanProfileStore.get(context)
+    private val scanSync = ScanProfileSync(
+        scanProfiles, PostgrestScanProfileApi(client),
+        { orderCursors.get(ScanProfileSync.TABLE) }, { orderCursors.set(ScanProfileSync.TABLE, it) },
+        serverTime = client::serverTime
+    )
     private val deletions = DeletionSync(
         orderApi, orderCursors,
         pending = { LocalDeletions.pending(OtaDatabase.get(context).writableDatabase, it) },
@@ -156,8 +164,9 @@ class CloudSync private constructor(private val context: Context) {
     init {
         adoptDataMode()
         // Order edits (new, changed, deleted, bills) upload shortly after they are made.
-        orders.index.onLocalChange = { requestSync(delayMillis = 1_500) }
-        payments.onLocalChange = { requestSync(delayMillis = 1_500) }
+        // The home-screen widget shows order and bill counts, so it refreshes too.
+        orders.index.onLocalChange = { requestSync(delayMillis = 1_500); HomeWidget.refresh(context) }
+        payments.onLocalChange = { requestSync(delayMillis = 1_500); HomeWidget.refresh(context) }
         scope.launch { refreshPending() }
         if (config.isConfigured && auth.session.value != null) CatalogSyncWorker.schedule(context)
         // Retry as soon as the phone is back online after an offline failure.
@@ -208,6 +217,7 @@ class CloudSync private constructor(private val context: Context) {
             PartyType.entries.forEach { cursors.set(it, null) }
             ORDER_TABLES.forEach { orderCursors.set(it, null) }
             orderCursors.set(DeletionSync.CURSOR, null)
+            orderCursors.set(ScanProfileSync.TABLE, null)
             saveStaff(null)
             prefs.edit { remove(KEY_LAST_SYNC).remove(KEY_USAGE).remove(KEY_USAGE_CHECKED).remove(KEY_STORAGE_FULL) }
             StorageAlert.update(context, null, full = false)
@@ -216,6 +226,12 @@ class CloudSync private constructor(private val context: Context) {
             it.copy(email = null, lastSyncAt = null, lastError = null, offline = false, notice = null, usage = null, storageFull = false)
         }
     }
+
+    /**
+     * "Reset learning": every supplier's bill-scan learning starts over, on this phone now and on
+     * every other device after its next sync.
+     */
+    fun resetScanLearning(): Int = scanProfiles.resetAll().also { requestSync() }
 
     /** Admin only: changes the GST % new bills include, on every device (bills already saved keep theirs). */
     suspend fun setGstPercent(percent: Double) {
@@ -275,6 +291,8 @@ class CloudSync private constructor(private val context: Context) {
         PartyType.entries.forEach { cursors.set(it, null) }
         ORDER_TABLES.forEach { orderCursors.set(it, null) }
         orderCursors.set(DeletionSync.CURSOR, null)
+        orderCursors.set(ScanProfileSync.TABLE, null)
+        scanProfiles.clear()
         prefs.edit { remove(KEY_LAST_SYNC) }
         _catalogChanges.update { it + 1 }
         _orderChanges.update { it + 1 }
@@ -382,6 +400,8 @@ class CloudSync private constructor(private val context: Context) {
                 if (orderResult != null && (orderResult.pulledChanges > 0 || orderResult.notices.isNotEmpty())) {
                     _orderChanges.update { it + 1 }
                 }
+                // After the catalog, so a new supplier is in the cloud before its profile.
+                part { scanSync.sync() }
                 val wrote = (deleted?.pushed ?: 0) + (result?.pushed ?: 0) + (orderResult?.pushed ?: 0) > 0
                 refreshUsage(full = fullError != null, wrote = wrote)
                 fullError?.let { throw it }
@@ -421,6 +441,7 @@ class CloudSync private constructor(private val context: Context) {
                 if (offline) SyncOutcome.OFFLINE else SyncOutcome.FAILED
             } finally {
                 _status.update { it.copy(syncing = false, pending = pendingCount()) }
+                HomeWidget.refresh(context)
             }
         }
     }

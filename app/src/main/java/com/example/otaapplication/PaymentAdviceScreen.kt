@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import com.example.otaapplication.data.HomeStats
 
 enum class PaymentTab { ADVICES, BILLS }
 
@@ -78,10 +79,23 @@ fun PaymentAdviceScreen(
     remoteChanges: Int,
     tab: PaymentTab,
     openPage: PaymentPage? = null,
-    onPageOpened: () -> Unit = {}
+    onPageOpened: () -> Unit = {},
+    /** True when opened from the widget's overdue count: shows only bills due for over 90 days. */
+    showOverdue: Boolean = false,
+    onOverdueShown: () -> Unit = {}
 ) {
     var searchText by rememberSaveable { mutableStateOf("") }
     var billStatus by rememberSaveable { mutableStateOf<PaymentStatus?>(null) }
+    // Same rule as Insights' "over 90 days": money still due on a bill dated more than 90 days ago.
+    var overdueOnly by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showOverdue) {
+        if (showOverdue) {
+            overdueOnly = true
+            billStatus = null
+            searchText = ""
+            onOverdueShown()
+        }
+    }
     var version by remember { mutableIntStateOf(0) }
     var stack by remember { mutableStateOf<List<PaymentPage>>(emptyList()) }
     var advices by remember { mutableStateOf<List<AdviceSummary>?>(null) }
@@ -94,10 +108,15 @@ fun PaymentAdviceScreen(
         }
     }
 
-    LaunchedEffect(searchText, tab, billStatus, version, remoteChanges) {
+    LaunchedEffect(searchText, tab, billStatus, overdueOnly, version, remoteChanges) {
         delay(200)
         if (tab == PaymentTab.ADVICES) advices = withContext(Dispatchers.IO) { deps.payments.search(searchText) }
-        else bills = withContext(Dispatchers.IO) { deps.payments.bills(BillQuery(searchText, billStatus)) }
+        else bills = withContext(Dispatchers.IO) {
+            val all = deps.payments.bills(BillQuery(searchText, billStatus))
+            if (!overdueOnly) all else LocalDate.now().let { today ->
+                all.filter { (it.bill.balance ?: 0.0) > 0.005 && HomeStats.ageIndex(it.bill.billDate, today) == HomeStats.OVER_90 }
+            }
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -134,8 +153,8 @@ fun PaymentAdviceScreen(
                     AdviceList(advices, filtered = searchText.isNotBlank(), onOpen = { stack = listOf(PaymentPage.AdviceView(it.id)) })
                 } else {
                     Column {
-                        BillStatusChips(billStatus) { billStatus = it }
-                        BillList(bills, filtered = searchText.isNotBlank() || billStatus != null, onOpen = { stack = listOf(PaymentPage.BillView(it.bill.id)) })
+                        BillStatusChips(billStatus, overdueOnly, onClearOverdue = { overdueOnly = false }) { billStatus = it }
+                        BillList(bills, filtered = searchText.isNotBlank() || billStatus != null || overdueOnly, onOpen = { stack = listOf(PaymentPage.BillView(it.bill.id)) })
                     }
                 }
             }
@@ -152,7 +171,7 @@ fun PaymentAdviceScreen(
 }
 
 @Composable
-private fun BillStatusChips(selected: PaymentStatus?, onSelect: (PaymentStatus?) -> Unit) {
+private fun BillStatusChips(selected: PaymentStatus?, overdueOnly: Boolean, onClearOverdue: () -> Unit, onSelect: (PaymentStatus?) -> Unit) {
     val colors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -162,6 +181,14 @@ private fun BillStatusChips(selected: PaymentStatus?, onSelect: (PaymentStatus?)
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (overdueOnly) {
+            InputChip(
+                selected = true,
+                onClick = onClearOverdue,
+                label = { Text("Over 90 days") },
+                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Show all bills", modifier = Modifier.size(18.dp)) }
+            )
+        }
         (listOf<PaymentStatus?>(null) + PaymentStatus.entries).forEach { status ->
             val isSelected = selected == status
             FilterChip(

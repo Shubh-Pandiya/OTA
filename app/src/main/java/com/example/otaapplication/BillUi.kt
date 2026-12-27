@@ -277,6 +277,20 @@ class BillFieldsState(
         )
     }
 
+    /**
+     * Takes the details checked on the scan's verify step. A blank GST % keeps the agency's; a blank
+     * amount follows the lines. LR number, transport and remark are left as typed.
+     */
+    fun fillFromScan(day: Long?, items: List<OrderItem>, discounts: List<DiscountDraft>, gstPercent: Double?, amount: String) {
+        this.day = day
+        if (gstPercent != null) this.gstPercent = gstPercent
+        this.discounts.clear()
+        this.discounts.addAll(discounts)
+        amountFollowsLines = true
+        setItems(items)
+        if (amount.isNotBlank()) typeAmount(amount)
+    }
+
     /** Fills empty fields from an existing bill (used when an existing bill number is picked). */
     fun fillBlanks(bill: Bill) {
         if (day == null) day = bill.billDate?.toEpochDay()
@@ -675,7 +689,8 @@ class PaymentDeps(
 sealed interface PaymentPage {
     data class BillView(val billId: String) : PaymentPage
     /** New bill (entered from the paper bill) when [billId] is null. */
-    data class BillEdit(val billId: String?) : PaymentPage
+    /** [scan] opens the camera for "Scan bill" straight away (the widget's shortcut). */
+    data class BillEdit(val billId: String?, val scan: Boolean = false) : PaymentPage
     data class AdviceView(val adviceId: String) : PaymentPage
     /** New advice when [adviceId] is null, optionally starting from a bill and its parties. */
     data class AdviceEdit(
@@ -701,7 +716,7 @@ fun PaymentPages(
     key(stack.size, top) {
         when (top) {
             is PaymentPage.BillView -> BillDetailPage(top.billId, deps, version, onBack = pop, onOpen = push, onDeleted = { onChanged(); pop() })
-            is PaymentPage.BillEdit -> BillEditPage(top.billId, deps, onDone = { savedId ->
+            is PaymentPage.BillEdit -> BillEditPage(top.billId, deps, scan = top.scan, onDone = { savedId ->
                 if (savedId == null) pop()
                 else {
                     onChanged()
@@ -1017,7 +1032,7 @@ internal fun LinkRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
  * fills blank parties from it; a bill without orders needs both parties.
  */
 @Composable
-private fun BillEditPage(billId: String?, deps: PaymentDeps, onDone: (savedId: String?) -> Unit) {
+private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = false, onDone: (savedId: String?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(billId == null) }
@@ -1027,6 +1042,9 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, onDone: (savedId: S
     val linked = remember { mutableStateListOf<OrderSummary>() }
     var state by remember { mutableStateOf(if (billId == null) BillFieldsState(day = LocalDate.now().toEpochDay()) else null) }
     var busy by remember { mutableStateOf(false) }
+    // A scan waiting on its verify step, then the one the bill was filled from (learned from on save).
+    var verifying by remember { mutableStateOf<BillScan?>(null) }
+    var scanned by remember { mutableStateOf<BillScan?>(null) }
     LaunchedEffect(billId) {
         if (billId == null) return@LaunchedEffect
         val (bill, orders) = withContext(Dispatchers.IO) { deps.orders.bill(billId) to deps.orders.ordersForBill(billId) }
@@ -1055,8 +1073,14 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, onDone: (savedId: S
             val fromOrders = linked.any { SearchText.partyKey(it.buyer) == SearchText.partyKey(buyer) && SearchText.partyKey(it.supplier) == SearchText.partyKey(supplier) }
             val details = fields.details().let { if (fromOrders) it else it.copy(buyer = buyer.trim(), supplier = supplier.trim()) }
             busy = true
+            val scan = scanned
+            val savedSupplier = supplier
             scope.launch {
-                val result = withContext(Dispatchers.IO) { runCatching { deps.orders.saveBill(billId, billNo, details, linked.map { it.id }) } }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { deps.orders.saveBill(billId, billNo, details, linked.map { it.id }) }.onSuccess { bill ->
+                        if (scan != null) runCatching { BillScans.learn(context.applicationContext, scan, bill, savedSupplier, deps.catalog) }
+                    }
+                }
                 busy = false
                 result.onSuccess { bill ->
                     Toast.makeText(context, "Bill ${bill.billNo} saved", Toast.LENGTH_SHORT).show()
@@ -1066,6 +1090,14 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, onDone: (savedId: S
         }
     ) {
         if (s == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@FormDialog }
+        if (billId == null) {
+            AnimatedVisibility(visible = scanned == null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                ScanBillCard(deps.catalog, openCamera = scan) { verifying = it }
+            }
+            AnimatedVisibility(visible = scanned != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                ScannedNote(scanned?.result?.learnedFrom ?: 0)
+            }
+        }
         FormSection(title = "Bill", icon = Icons.AutoMirrored.Filled.ReceiptLong) {
             FormTextField(
                 value = billNo,
@@ -1092,6 +1124,31 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, onDone: (savedId: S
         }
         if (billId != null || billNo.isNotBlank()) problems.firstOrNull()?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
+    verifying?.let { scan ->
+        VerifyScanDialog(scan, deps.catalog, onDismiss = { verifying = null }) { v ->
+            if (v.billNo.isNotBlank()) billNo = v.billNo
+            if (v.supplier.isNotBlank() && linked.isEmpty()) supplier = v.supplier
+            s?.fillFromScan(v.day, v.items, v.discounts, v.gstPercent, v.amount)
+            scanned = scan
+            verifying = null
+        }
+    }
+}
+
+/** Shown once a scan has filled the bill: saving teaches the supplier's profile. */
+@Composable
+private fun ScannedNote(learnedFrom: Int) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.TaskAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Filled from the scan" + (if (learnedFrom > 0) " · learned from $learnedFrom ${if (learnedFrom == 1) "bill" else "bills"} of this supplier" else "") +
+                    ". Saving teaches the next scan of this supplier.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

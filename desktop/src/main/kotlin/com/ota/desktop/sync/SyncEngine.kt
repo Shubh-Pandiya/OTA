@@ -41,6 +41,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.example.otaapplication.cloud.PostgrestScanProfileApi
+import com.example.otaapplication.cloud.ScanProfileSync
+import com.ota.desktop.data.ScanProfileCopy
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,6 +89,12 @@ class SyncEngine(
     private val onAdviceNumbered: (PaymentAdvice) -> Unit = {}
 ) {
     private val mutex = Mutex()
+    /** The phones' bill-scan learning: pulled into this laptop's copy, never sent (the laptop doesn't scan). */
+    private val scanProfiles = ScanProfileSync(
+        ScanProfileCopy(db), PostgrestScanProfileApi(client),
+        { kv["cursor.${ScanProfileSync.TABLE}"] }, { kv["cursor.${ScanProfileSync.TABLE}"] = it },
+        pageSize, client::serverTime
+    )
     private val _status = MutableStateFlow(
         SyncStatus(
             lastSyncAt = kv.long(KEY_LAST_SYNC), lastMaintenanceAt = kv.long(KEY_LAST_MAINTENANCE), lastPurge = kv[KEY_LAST_PURGE],
@@ -166,7 +175,7 @@ class SyncEngine(
         withContext(Dispatchers.IO) {
             db.tx { c ->
                 // Schema-qualified: whatever happens to the pool, this only ever touches the test data set.
-                for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "acc_vouchers", "acc_audit")) {
+                for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "scan_profiles", "acc_vouchers", "acc_audit")) {
                     c.update("delete from ${Db.TEST}.$t")
                 }
                 c.update("delete from ${Db.TEST}.kv where key like 'cursor.%' or key like 'counter.%' or key = 'sync.last'")
@@ -253,6 +262,7 @@ class SyncEngine(
                     pulls.stop()
                 }
             }
+            scanProfiles.sync()
             if (maintenance && (isAdmin() || testBooks())) maintain(notices)
         } catch (e: CloudException) {
             full = e.storageFull

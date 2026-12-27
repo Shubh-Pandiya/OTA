@@ -31,7 +31,7 @@ The admins are fixed by sign-in email: **varun@ota.com** and **shubham@ota.com**
 
 `testuser1@ota.com` is the test login. Since `20261120000000_test_tables.sql` its data lives in its own
 tables: `test_buyers`, `test_suppliers`, `test_orders`, `test_bills`, `test_order_bills`,
-`test_payment_advices`, `test_advice_lines`, `test_ota_deletions`, `test_order_counters`, `test_advice_counters`.
+`test_payment_advices`, `test_advice_lines`, `test_ota_deletions`, `test_order_counters`, `test_advice_counters` (and `test_scan_profiles` since `20261126000000_scan_profiles.sql`).
 
 - They have the same columns, triggers and rules as the real tables. There is no `is_test` column: the table a row lives in is what makes it test or real (dropped in `20261121000000_drop_is_test.sql`).
   RLS lets only the test login (`ota_is_test()`) use them, and the real tables refuse it, so totals,
@@ -82,6 +82,7 @@ for older app versions but is always `false`.
 | `order_counters` | fy (`'2627'`), last_serial. Written only by `ota_allocate_order_no`; clients never read or write it. |
 | `advice_counters` | fy (`'2627'`), last_serial. Written only by `ota_allocate_advice_no` (migration `20261116000000_fy_advice_numbers.sql`); separate from the order counter. |
 | `ota_deletions` | tombstones: id, tbl, client_updated_at (delete time on the device), updated_at. Read-only for clients; written by `ota_delete_rows`. See *Deleting*. |
+| `scan_profiles` | **Not an `id` table.** supplier_id (`uuid`, primary key, references `suppliers` on delete cascade), profile (`jsonb` object, at most 4096 bytes, checked in the database), rev (`bigint`, set by a trigger: 1 on insert, +1 on every update), updated_at, updated_by. One row per supplier: the bill-scan learning (phone 2.0.14, migration `20261126000000_scan_profiles.sql`). Staff only; the test login uses `test_scan_profiles`. Phones insert, or update with `rev=eq.<rev they read>` (compare-and-set); on a clash they re-read, merge field by field (`ScanProfile.merge`: higher `g` wins, else the larger vote count per entry) and retry. "Reset learning" writes an empty profile with `g` + 1, which clears it on every device. No client deletes; retention never purges it. The desktop pulls it into its own `scan_profiles` table (pull only) and never writes it. |
 | `app_settings` | single row (`id = true`): storage_limit_mb (500), warn_percent (80), gst_percent (5); retention_days is pinned to 7 by a trigger (`20261124000000_fixed_retention.sql`) and no longer a setting |
 
 Bill and link ids are deterministic, so the same bill typed on two devices is one row. A bill is one

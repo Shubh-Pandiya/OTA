@@ -185,6 +185,7 @@ fun UpdatesPanel(modifier: Modifier = Modifier) {
                 Text(if (state is UpdateState.Checking) "Checking…" else "Check for updates")
             }
             OutlinedButton(onClick = { app.updates.backupsDir.mkdirs(); revealFile(app.updates.backupsDir) }) { Text("Open backups") }
+            TextButton(onClick = { app.whatsNew.open() }) { Text("What's new in this version") }
         }
     }
 }

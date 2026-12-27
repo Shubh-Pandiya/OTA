@@ -1,5 +1,7 @@
 package com.example.otaapplication
 
+import com.example.otaapplication.widget.HomeWidget
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
@@ -19,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -168,6 +172,9 @@ class MainActivity : ComponentActivity() {
     private val orderFiles by lazy { OrderFiles(this, localOrders) }
     private val payments by lazy { PaymentRepository.get(this) }
     private val updater by lazy { AppUpdater.get(this) }
+    private val whatsNew by lazy { com.example.otaapplication.update.WhatsNewNotes(this) }
+    /** "What's new" notes waiting to be shown (after an update, or opened from settings). */
+    private var whatsNewNotes by mutableStateOf<List<WhatsNew.Release>?>(null)
 
     // Bumped on every resume so the previewed order number follows a change of day.
     private var resumeTick by mutableIntStateOf(0)
@@ -210,7 +217,10 @@ class MainActivity : ComponentActivity() {
     // Bumped when a reminder notification is tapped, which opens Home.
     private var homeRequest by mutableIntStateOf(0)
 
-    private fun takeHomeRequest(intent: Intent?) {
+    // A widget shortcut waiting to be opened (after sign-in and the lock): target and a counter.
+    private var widgetRequest by mutableStateOf<Pair<String, Int>?>(null)
+
+    private fun takeHomeRequest(intent: Intent?, fresh: Boolean = true) {
         // Debug builds only, for screenshots: adb shell am start -S -n … --es festive_date 2026-12-25
         if (BuildConfig.DEBUG) intent?.getStringExtra("festive_date")?.let {
             com.example.otaapplication.ui.Festivals.debugToday = runCatching { java.time.LocalDate.parse(it) }.getOrNull()
@@ -218,6 +228,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(Reminders.EXTRA_OPEN_HOME, false) == true) {
             intent.removeExtra(Reminders.EXTRA_OPEN_HOME)
             homeRequest++
+        }
+        // Not again when the activity is recreated from the same launch.
+        intent?.getStringExtra(HomeWidget.EXTRA_OPEN)?.let { target ->
+            intent.removeExtra(HomeWidget.EXTRA_OPEN)
+            if (fresh) widgetRequest = target to ((widgetRequest?.second ?: 0) + 1)
         }
     }
 
@@ -278,7 +293,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        takeHomeRequest(intent)
+        takeHomeRequest(intent, fresh = savedInstanceState == null)
+        if (!BuildConfig.IS_BRIDGE) whatsNewNotes = whatsNew.onLaunch(BuildConfig.VERSION_NAME)
         setContent {
             OTAApplicationTheme {
                 if (BuildConfig.IS_BRIDGE && move.moved.collectAsState().value) {
@@ -298,12 +314,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val locked by appLock.locked.collectAsState()
                 val showLock = locked && authStatus.configured && authStatus.signedIn
-                AnimatedVisibility(visible = showLock, enter = fadeIn(tween(150)), exit = fadeOut(tween(220))) {
-                    LockScreen(lock = appLock, email = authStatus.email, verifyPassword = { password ->
-                        val email = authStatus.email
-                        if (email == null) "Not signed in" else runCatching { cloud.signIn(email, password) }
-                            .exceptionOrNull()?.let { it.message ?: "Could not check the password. Check the internet." }
-                    })
+                // Starts shown when locked (nothing flashes on launch) and keeps the lock's window until it has faded out.
+                val lockShown = remember { MutableTransitionState(showLock) }
+                SideEffect { lockShown.targetState = showLock }
+                if (showLock || lockShown.currentState || !lockShown.isIdle) com.example.otaapplication.security.LockWindow(onBack = { moveTaskToBack(true) }) {
+                    AnimatedVisibility(visibleState = lockShown, enter = fadeIn(tween(150)), exit = fadeOut(tween(220))) {
+                        LockScreen(lock = appLock, email = authStatus.email, verifyPassword = { password ->
+                            val email = authStatus.email
+                            if (email == null) "Not signed in" else runCatching { cloud.signIn(email, password) }
+                                .exceptionOrNull()?.let { it.message ?: "Could not check the password. Check the internet." }
+                        })
+                    }
                 }
                 if (BuildConfig.IS_BRIDGE && !showLock) {
                     var asked by rememberSaveable { mutableStateOf(false) }
@@ -319,6 +340,15 @@ class MainActivity : ComponentActivity() {
                     onAllow = { runCatching { startActivity(updater.permissionIntent()) } },
                     onDismiss = updater::dismiss
                 )
+                // After sign-in and the lock, and not on top of an update prompt.
+                whatsNewNotes?.let { notes ->
+                    if (!showLock && authStatus.configured && authStatus.signedIn && updateState is UpdateState.Idle) {
+                        com.example.otaapplication.update.WhatsNewDialog(notes) {
+                            whatsNew.markSeen(BuildConfig.VERSION_NAME)
+                            whatsNewNotes = null
+                        }
+                    }
+                }
             }
         }
     }
@@ -377,6 +407,27 @@ class MainActivity : ComponentActivity() {
                 currentScreen = Screen.Home
                 drawerState.close()
             }
+        }
+
+        // Widget shortcuts, once the app is unlocked.
+        var showOrderStatus by remember { mutableStateOf<com.example.otaapplication.data.BillStatusFilter?>(null) }
+        var showOverdueBills by remember { mutableStateOf(false) }
+        val widgetOpen = widgetRequest
+        val locked by appLock.locked.collectAsState()
+        LaunchedEffect(widgetOpen, locked) {
+            val target = widgetOpen?.first ?: return@LaunchedEffect
+            if (locked) return@LaunchedEffect
+            widgetRequest = null
+            when (target) {
+                HomeWidget.OPEN_NEW_ORDER -> currentScreen = Screen.OrderEntry
+                HomeWidget.OPEN_ADD_BILL -> { pendingPage = PaymentPage.BillEdit(null); currentScreen = Screen.Bills }
+                HomeWidget.OPEN_SCAN_BILL -> { pendingPage = PaymentPage.BillEdit(null, scan = true); currentScreen = Screen.Bills }
+                HomeWidget.OPEN_NEW_ADVICE -> { pendingPage = PaymentPage.AdviceEdit(null); currentScreen = Screen.Advices }
+                HomeWidget.OPEN_NOT_BILLED -> { showOrderStatus = com.example.otaapplication.data.BillStatusFilter.PENDING; currentScreen = Screen.OrderHistory }
+                HomeWidget.OPEN_OVERDUE -> { showOverdueBills = true; currentScreen = Screen.Bills }
+                else -> currentScreen = Screen.Home
+            }
+            drawerState.close()
         }
 
         BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
@@ -518,6 +569,8 @@ class MainActivity : ComponentActivity() {
                             remoteChanges = remoteOrderChanges,
                             openOrder = orderFromParty,
                             onOrderOpened = { orderFromParty = null },
+                            showStatus = showOrderStatus,
+                            onStatusShown = { showOrderStatus = null },
                             onOpenedOrderClosed = {
                                 if (returnToParty && currentScreen == Screen.OrderHistory) currentScreen = Screen.Catalog
                                 returnToParty = false
@@ -534,7 +587,9 @@ class MainActivity : ComponentActivity() {
                             remoteChanges = remoteOrderChanges,
                             tab = if (screen == Screen.Bills) PaymentTab.BILLS else PaymentTab.ADVICES,
                             openPage = pendingPage,
-                            onPageOpened = { pendingPage = null }
+                            onPageOpened = { pendingPage = null },
+                            showOverdue = showOverdueBills && screen == Screen.Bills,
+                            onOverdueShown = { showOverdueBills = false }
                         )
                         Screen.Catalog -> CatalogScreen(
                             catalog = catalogRepository,
@@ -559,6 +614,7 @@ class MainActivity : ComponentActivity() {
                                 totalOrders = totalOrders, cloud = cloud,
                                 appVersion = updater.currentName,
                                 onCheckUpdates = { scope.launch { updater.check(manual = true) } },
+                                onWhatsNew = { whatsNewNotes = whatsNew.recent(BuildConfig.VERSION_NAME) },
                                 lock = appLock,
                                 onMove = if (BuildConfig.IS_BRIDGE) ::startMove else null
                             )
@@ -793,7 +849,7 @@ private fun AppDrawer(currentScreen: Screen, cloudStatus: CloudStatus, onNavigat
 }
 
 @Composable
-fun SyncControlScreen(totalOrders: Int?, cloud: CloudSync? = null, appVersion: String? = null, onCheckUpdates: (() -> Unit)? = null, lock: AppLock? = null, onMove: (() -> Unit)? = null) {
+fun SyncControlScreen(totalOrders: Int?, cloud: CloudSync? = null, appVersion: String? = null, onCheckUpdates: (() -> Unit)? = null, onWhatsNew: (() -> Unit)? = null, lock: AppLock? = null, onMove: (() -> Unit)? = null) {
     val context = LocalContext.current
     val sharedPrefs = remember { context.getSharedPreferences("OTA_Prefs", Context.MODE_PRIVATE) }
     var deviceId by remember { mutableStateOf(sharedPrefs.getString("device_id", "") ?: "") }
@@ -868,11 +924,22 @@ fun SyncControlScreen(totalOrders: Int?, cloud: CloudSync? = null, appVersion: S
                     Spacer(Modifier.width(12.dp))
                     OutlinedButton(onClick = onCheckUpdates) { Text("Check") }
                 }
+                if (onWhatsNew != null) {
+                    TextButton(onClick = onWhatsNew, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("What's new in this version")
+                    }
+                }
             }
         }
 
         FormSection(title = "Weather on Home", icon = Icons.Default.LocationOn) {
             com.example.otaapplication.weather.WeatherSettingsSection()
+        }
+
+        FormSection(title = "Bill scan", icon = Icons.Default.DocumentScanner) {
+            ScanLearningSection(cloud)
         }
 
         Surface(

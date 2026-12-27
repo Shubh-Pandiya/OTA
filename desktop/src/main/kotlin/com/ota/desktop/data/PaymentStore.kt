@@ -11,6 +11,7 @@ import com.example.otaapplication.data.PairBill
 import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.PaymentAdvice
 import com.example.otaapplication.data.PaymentMath
+import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentMode
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
@@ -185,6 +186,18 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
                where l.bill_id = ?::uuid and not l.deleted and not a.deleted order by a.pay_date, a.advice_no""",
             billId
         ) { BillPayment(it.id(), it.str("advice_no"), it.date("pay_date"), LocalSyncTable.lineAmounts(it)) }
+    }
+
+    /** What each live advice line settled on [billIds], with its advice's date (for payment habits). */
+    fun settlements(billIds: Collection<String>): List<PaymentHabits.Payment> = billIds.distinct().chunked(500).flatMap { chunk ->
+        db.read { c ->
+            c.query(
+                """select l.bill_id, a.pay_date, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note
+                   from advice_lines l join payment_advices a on a.id = l.advice_id
+                   where l.bill_id in (${chunk.joinToString(",") { "?::uuid" }}) and not l.deleted and not a.deleted""",
+                *chunk.toTypedArray()
+            ) { PaymentHabits.Payment(it.id("bill_id"), it.date("pay_date"), LocalSyncTable.lineAmounts(it).settled) }
+        }
     }
 
     /**

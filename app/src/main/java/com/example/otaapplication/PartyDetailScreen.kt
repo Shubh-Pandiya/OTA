@@ -37,9 +37,12 @@ import com.example.otaapplication.data.OrderSummary
 import com.example.otaapplication.data.Party
 import com.example.otaapplication.data.PartyBook
 import com.example.otaapplication.data.PartyType
+import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
+import com.example.otaapplication.ui.theme.BillPendingContainer
 import com.example.otaapplication.ui.theme.BillReceivedContainer
+import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnBillReceivedContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,7 +52,9 @@ private class PartyData(
     val book: PartyBook.Book,
     val orders: Map<String, OrderSummary>,
     val bills: Map<String, BillListItem>,
-    val advices: Map<String, AdviceSummary>
+    val advices: Map<String, AdviceSummary>,
+    /** Buyers only: how they usually pay, from the bills on this phone. */
+    val habits: PaymentHabits.Habits? = null
 )
 
 /**
@@ -80,7 +85,11 @@ fun PartyDetailScreen(
                 bills.map { PartyBook.BillItem(it.bill, it.buyer, it.supplier) },
                 advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) }
             )
-            PartyData(book, orders.associateBy { it.id }, bills.associateBy { it.bill.id }, advices.associateBy { it.id })
+            val habits = if (party.type != PartyType.BUYER) null else {
+                val own = book.bills.map { it.bill }
+                PaymentHabits.of(own, deps.payments.settlements(own.map { it.id }))
+            }
+            PartyData(book, orders.associateBy { it.id }, bills.associateBy { it.bill.id }, advices.associateBy { it.id }, habits)
         }
     }
     BackHandler(enabled = pages.isEmpty()) { onBack() }
@@ -161,6 +170,7 @@ private fun PartyBookList(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "summary") { SummaryCard(focus) }
+        data.habits?.let { habits -> item(key = "habits") { HabitsCard(habits) } }
         item(key = "filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -263,6 +273,67 @@ private fun SummaryCard(book: PartyBook.Book) {
                 Stat("Advised paid", rupees(book.received), Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** Typical days to pay and the oldest open bill, with a gentle flag for slow payers. */
+@Composable
+private fun HabitsCard(habits: PaymentHabits.Habits) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("Payment habits", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (habits.slow) {
+                    Pill("Slow payer", Icons.Default.Timelapse, BillPendingContainer, OnBillPendingContainer)
+                }
+            }
+            if (habits.isEmpty) {
+                Text("No settled or open bills with an amount yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HabitStat(
+                        "Usually pays in",
+                        habits.medianDays?.let(PaymentHabits::days) ?: "—",
+                        if (habits.basedOn == 0) "No bill settled in the last 12 months"
+                        else "Median of ${habits.basedOn} bill${if (habits.basedOn == 1) "" else "s"}, last 12 months",
+                        (habits.medianDays ?: 0) > PaymentHabits.SLOW_MEDIAN_DAYS,
+                        Modifier.weight(1f)
+                    )
+                    HabitStat(
+                        "Oldest open bill",
+                        habits.oldestOpenDays?.let(PaymentHabits::days) ?: "None",
+                        habits.oldestOpenBillNo?.let { "Bill $it" } ?: "All bills paid",
+                        (habits.oldestOpenDays ?: 0) > PaymentHabits.SLOW_OPEN_DAYS,
+                        Modifier.weight(1f)
+                    )
+                }
+            }
+            Text(
+                "Days from bill date to full payment, based on records on this phone.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HabitStat(label: String, value: String, note: String, warn: Boolean, modifier: Modifier) {
+    Column(
+        modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerLowest).padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(
+            value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+            color = if (warn) OnBillPendingContainer else MaterialTheme.colorScheme.onSurface
+        )
+        Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

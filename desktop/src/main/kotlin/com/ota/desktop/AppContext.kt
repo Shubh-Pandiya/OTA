@@ -100,6 +100,7 @@ class AppContext internal constructor(
     val cloudSettings = CloudSettings(config, auth)
     val weather = DesktopWeather(kv)
     val updates = UpdateManager(UpdateManager.RUNNING)
+    val whatsNew = com.ota.desktop.update.WhatsNewNotes.at(home, UpdateManager.RUNNING.toString())
 
     /** Backup and lock settings: per laptop, outside the database so a restore never changes them. */
     val settings = LocalSettings.at(home)

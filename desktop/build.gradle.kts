@@ -249,9 +249,9 @@ val sharedOut = layout.buildDirectory.dir("generated/shared/kotlin")
 val copyShared by tasks.registering(Sync::class) {
     from(androidSrc) {
         include(
-            "OrderNumber.kt", "AdviceNumber.kt", "Rates.kt", "Units.kt", "OrderFromData.kt",
-            "data/SearchText.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt",
-            "cloud/SupabaseHttp.kt", "cloud/OrderCloudApi.kt", "cloud/CatalogCloudApi.kt",
+            "OrderNumber.kt", "AdviceNumber.kt", "WhatsNew.kt", "Rates.kt", "Units.kt", "OrderFromData.kt",
+            "data/SearchText.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/PaymentHabits.kt", "data/ScanProfile.kt", "data/ScanProfileLocal.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt",
+            "cloud/SupabaseHttp.kt", "cloud/OrderCloudApi.kt", "cloud/CatalogCloudApi.kt", "cloud/ScanProfileSync.kt",
             // Home: Open-Meteo client, the weather card and the roaming cat (Compose, common APIs only).
             "weather/Weather.kt", "ui/WeatherCard.kt", "ui/RoamingCat.kt",
             // The cat's festive accessories (only the phone passes a motif).

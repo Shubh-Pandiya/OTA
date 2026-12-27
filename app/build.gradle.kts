@@ -133,6 +133,10 @@ dependencies {
     // Encrypted local databases (SQLCipher; key wrapped by the Android Keystore).
     implementation(libs.sqlcipher.android)
     implementation(libs.androidx.sqlite)
+    // Bill scanning: on-device text recognition, model from Google Play services (not in the APK).
+    implementation(libs.mlkit.text.recognition)
+    // Home-screen widget.
+    implementation(libs.androidx.glance.appwidget)
     testImplementation(libs.junit)
     // Validates the PDF pages appended for advice images.
     testImplementation(libs.pdfbox)

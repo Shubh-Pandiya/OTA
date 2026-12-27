@@ -208,7 +208,7 @@ object OtaAccounts {
     const val MODE_TEST = "test"
 
     /** Cloud tables that have a test_ twin (supabase/migrations/20261120000000_test_tables.sql). */
-    private val TEST_TABLES = setOf("buyers", "suppliers", "orders", "bills", "order_bills", "payment_advices", "advice_lines", "ota_deletions")
+    private val TEST_TABLES = setOf("buyers", "suppliers", "orders", "bills", "order_bills", "payment_advices", "advice_lines", "ota_deletions", "scan_profiles")
 
     /** PostgREST [path] for this login: the test account reads and writes the test_ tables; RPCs are shared. */
     fun cloudPath(path: String, email: String?): String {

@@ -222,6 +222,24 @@ class PaymentRepository(
             }
         }
 
+    /** What each live advice line settled on [billIds], with its advice's date (for payment habits). */
+    fun settlements(billIds: Collection<String>): List<PaymentHabits.Payment> = billIds.distinct().chunked(500).flatMap { chunk ->
+        helper.readableDatabase.rawQuery(
+            """
+            SELECT l.bill_id, a.pay_date, $LINE_AMOUNTS
+            FROM advice_lines l JOIN payment_advices a ON a.id = l.advice_id
+            WHERE l.bill_id IN (${chunk.joinToString(",") { "?" }}) AND l.is_deleted = 0 AND a.is_deleted = 0
+            """.trimIndent(),
+            chunk.toTypedArray()
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(PaymentHabits.Payment(
+                    c.getString(0), c.stringOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, c.lineAmounts(2).settled
+                ))
+            }
+        }
+    }
+
     /**
      * Bills that can go on an advice from [buyer] to [supplier]: bills with at least one order
      * for that pair, or with that pair stored on the bill (matched by name). A bill whose orders

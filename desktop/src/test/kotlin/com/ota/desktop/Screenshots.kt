@@ -238,6 +238,10 @@ fun main(args: Array<String>) {
     app.updates.preview(UpdateState.Available(release, canInstall = true))
     shot("11-update-available") { AppShell(app, at(Section.HOME)); UpdateDialog(app) {} }
     app.updates.preview(UpdateState.Working(release, UpdateStep.BACKING_UP))
+    shot("11d-whats-new") {
+        AppShell(app, at(Section.HOME))
+        com.ota.desktop.ui.WhatsNewDialog(com.ota.desktop.update.WhatsNewNotes.bundled().take(1)) {}
+    }
     shot("11b-updating") { UpdatingScreen(app.updates.state.value) {} }
     app.updates.preview(UpdateState.Idle)
     shot("11c-sync-updates-panel", at(Section.SYNC), height = 1350)

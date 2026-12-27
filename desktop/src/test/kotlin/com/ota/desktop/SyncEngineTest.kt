@@ -15,6 +15,7 @@ import com.ota.desktop.data.CatalogStore
 import com.ota.desktop.data.Numbers
 import com.ota.desktop.data.OrderStore
 import com.ota.desktop.data.PaymentStore
+import com.ota.desktop.data.ScanProfileCopy
 import com.ota.desktop.db.Db
 import com.ota.desktop.db.Kv
 import com.ota.desktop.db.one
@@ -599,6 +600,19 @@ class SyncEngineTest {
     }
 
     @Test
+    fun pullsThePhonesScanLearning() = runBlocking {
+        val profile = JSONObject().put("v", 1).put("g", 0).put("n", 3).put("gst", JSONObject().put("5", 3))
+        cloud.table("scan_profiles")["s1"] = JSONObject().put("id", "s1").put("supplier_id", "s1")
+            .put("profile", profile).put("rev", 4).put("updated_at", cloud.now())
+        assertNull(engine.sync().error)
+        val copy = ScanProfileCopy(db)
+        assertEquals(1, copy.count())
+        assertEquals(4, copy.get("s1")!!.rev)
+        assertEquals(3, copy.get("s1")!!.profile.bills)
+        assertTrue(cloud.requests.none { it.startsWith("POST /rest/v1/scan_profiles") || it.startsWith("PATCH /rest/v1/scan_profiles") })
+    }
+
+    @Test
     fun uploadsGoInBatches() = runBlocking {
         repeat(450) { numbered(order()) }
         assertNull(engineWith(pushBatch = 200).sync().error)
@@ -614,7 +628,7 @@ class SyncEngineTest {
         assertNull(engine.sync().error)
         // Staff row and storage use are cached: nothing was uploaded and both were read moments ago.
         assertEquals(
-            listOf("ota_deletions", "buyers", "suppliers", "orders", "bills", "order_bills", "payment_advices", "advice_lines").sorted(),
+            listOf("ota_deletions", "buyers", "suppliers", "orders", "bills", "order_bills", "payment_advices", "advice_lines", "scan_profiles").sorted(),
             cloud.requests.map { it.removePrefix("GET /rest/v1/").substringBefore('?') }.sorted()
         )
         numbered(order())

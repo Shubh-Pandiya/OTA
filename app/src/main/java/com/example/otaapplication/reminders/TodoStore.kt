@@ -1,5 +1,7 @@
 package com.example.otaapplication.reminders
 
+import com.example.otaapplication.widget.HomeWidget
+
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -11,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /** Small local table of Home to-dos. Kept apart from the order database: nothing here syncs. */
-class TodoStore private constructor(context: Context) :
+class TodoStore private constructor(private val context: Context) :
     SQLiteOpenHelper(context, DB_NAME, EncryptedDb.keyFor(context, DB_NAME), null, 1, 0, null, null, false) {
 
     private val _changes = MutableStateFlow(0)
@@ -72,7 +74,10 @@ class TodoStore private constructor(context: Context) :
         if (writableDatabase.delete("todos", "done = 1 AND done_at < ?", arrayOf(before.toString())) > 0) changed()
     }
 
-    private fun changed() = _changes.update { it + 1 }
+    private fun changed() {
+        _changes.update { it + 1 }
+        HomeWidget.refresh(context)
+    }
 
     private fun Cursor.toTodo() = Todo(
         id = getLong(getColumnIndexOrThrow("id")),
