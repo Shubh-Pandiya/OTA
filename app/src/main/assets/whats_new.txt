@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.22
+- Buyer and supplier pages scroll as one page again, with tabs kept
+
 2.0.21
 - Buyer and supplier pages now have Orders, Bills and Advices tabs
 
