@@ -28,7 +28,7 @@ fun main(args: Array<String>) {
                 "seed" -> {
                     // This build's code reads columns that later migrations add; the old schema gets
                     // them only while seeding (all left empty) and loses them again afterwards.
-                    val added = NEWER_COLUMNS.filter { (t, col, _) -> !hasColumn(db, t, col) }
+                    val added = NEWER_COLUMNS.filter { (t, col, _) -> hasTable(db, t) && !hasColumn(db, t, col) }
                     added.forEach { (t, col, type) -> db.read { c -> c.createStatement().use { it.execute("alter table $t add column $col $type") } } }
                     val demo = DemoData(db).seed()
                     demo.orders.create(demo.orders.list().first().data.copy(remarks = "Saved offline, waiting for its number"), "")
@@ -87,6 +87,10 @@ private val NEWER_COLUMNS = listOf(Triple("bills", "gst_percent", "numeric"), Tr
     listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines").map { Triple(it, "cloud_rev", "bigint not null default 0") } +
     listOf(Triple("pending_deletions", "base_rev", "bigint not null default -1"), Triple("pending_deletions", "root_tbl", "text"), Triple("pending_deletions", "root_id", "uuid"))
 
+private fun hasTable(db: Db, table: String): Boolean = db.read { c ->
+    c.one("select count(*) from information_schema.tables where table_schema = 'public' and table_name = ?", table) { it.getInt(1) }!! > 0
+}
+
 private fun hasColumn(db: Db, table: String, column: String): Boolean = db.read { c ->
     c.one("select count(*) from information_schema.columns where table_schema = 'public' and table_name = ? and column_name = ?", table, column) { it.getInt(1) }!! > 0
 }
@@ -102,3 +106,4 @@ fun duplicates(db: Db): Int {
         }
     }
 }
+
