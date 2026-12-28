@@ -1,6 +1,9 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.17.5
+- Open Statement on a buyer's page to save a PDF of unpaid bills and ageing totals, for all suppliers or just the selected supplier.
+
 1.17.4
 - Buyer and supplier pages scroll as one page again, with tabs kept
 
