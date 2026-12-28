@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.data.BankDetails
 import com.example.otaapplication.data.Party
+import com.example.otaapplication.data.PartyBook
 import com.example.otaapplication.data.PartyType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -77,6 +78,9 @@ fun CatalogScreen() {
                 }
                 Box(Modifier.padding(14.dp)) {
                     Field(query, { query = it }, "Search ${type.pluralLabel.lowercase()} by name, city, phone, GSTIN", Modifier.fillMaxWidth(), trailing = { Icon(Icons.Default.Search, null) })
+                }
+                TextButton(onClick = { nav.party = PartyBook.unmatched(type) }, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Text("Unmatched names")
                 }
                 TableHeader(listOf(Col("Name", 2f), Col("City", 1f), Col("Phone", 1f), Col("GSTIN", 1.2f)))
                 if (parties.isEmpty()) Empty(if (query.isBlank()) "No ${type.pluralLabel.lowercase()} yet" else "Nothing matches \"$query\"")

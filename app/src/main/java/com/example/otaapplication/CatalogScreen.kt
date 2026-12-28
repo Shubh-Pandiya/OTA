@@ -55,6 +55,7 @@ import com.example.otaapplication.cloud.CloudStatus
 import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.OrderSummary
 import com.example.otaapplication.data.Party
+import com.example.otaapplication.data.PartyBook
 import com.example.otaapplication.data.PartyType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -108,7 +109,8 @@ fun CatalogScreen(
         PartyDetailScreen(
             party = shown,
             deps = paymentDeps,
-            remoteChanges = remoteOrderChanges,
+            catalog = catalog,
+            remoteChanges = remoteOrderChanges + version,
             onBack = { onViewingChange(null) },
             onEdit = { editing = shown },
             onOpenOrder = onOpenOrder
@@ -155,6 +157,12 @@ fun CatalogScreen(
                 onClick = onOpenCloudSettings,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
             )
+            if (paymentDeps != null) {
+                TextButton(
+                    onClick = { onViewingChange(PartyBook.unmatched(tab)) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) { Text("Unmatched names") }
+            }
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {

@@ -130,6 +130,15 @@ class OrderRepository(
         ).use { c -> if (c.moveToFirst()) OrderCounts(c.getInt(0), c.getInt(1)) else OrderCounts(0, 0) }
     }
 
+    fun liveBillIdsByOrder(): Map<String, List<String>> = helper.readableDatabase.rawQuery(
+        """SELECT l.order_id, l.bill_id FROM order_bills l
+           JOIN orders o ON o.id = l.order_id JOIN bills b ON b.id = l.bill_id
+           WHERE l.is_deleted = 0 AND o.is_deleted = 0 AND b.is_deleted = 0""", null
+    ).use { c ->
+        buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+            .groupBy({ it.first }, { it.second })
+    }
+
     fun billsForOrder(orderId: String): List<Bill> =
         helper.readableDatabase.rawQuery(
             """

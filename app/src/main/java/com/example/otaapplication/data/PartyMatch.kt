@@ -1,5 +1,6 @@
 package com.example.otaapplication.data
 
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -18,14 +19,17 @@ object PartyMatch {
     enum class Level { NONE, CLOSE, EXACT }
 
     private val nonWord = Regex("[^\\p{L}\\p{N}]+")
+    private val statementNonWord = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val honorifics = setOf("shree", "shri", "sri", "shre", "shrii")
     private val leading = listOf(listOf("m", "s"), listOf("ms"), listOf("messrs"), listOf("messers"))
     private val trailing = setOf("pvt", "private", "ltd", "limited", "llp", "co", "company", "inc", "corp", "corporation", "and")
 
     /** The comparable core of a party name: first line, no punctuation, honorifics and company suffixes. */
-    fun core(text: String): String {
+    fun core(text: String): String = core(text, nonWord)
+
+    private fun core(text: String, separator: Regex): String {
         var words = SearchText.firstLine(text).lowercase().replace("&", " and ")
-            .split(nonWord).filter { it.isNotEmpty() }
+            .split(separator).filter { it.isNotEmpty() }
             .map { if (it in honorifics) "shri" else it }
         leading.firstOrNull { prefix -> words.size > prefix.size && words.take(prefix.size) == prefix }
             ?.let { words = words.drop(it.size) }
@@ -109,7 +113,9 @@ object PartyMatch {
     }
 
     /** The buyers' or suppliers' catalog names, indexed for [owner]. */
-    class Catalog(names: Collection<String>) {
+    class Catalog private constructor(names: Collection<String>, private val coreOf: (String) -> String) {
+        constructor(names: Collection<String>) : this(names, PartyMatch::core)
+
         private class Entry(val key: String, val core: String) {
             val tight: String = core.replace(" ", "")
         }
@@ -120,9 +126,16 @@ object PartyMatch {
         /** Catalog parties by each shorter run of their leading core words ("sajan shri aparels" for "... india"). */
         private val byLeadingWords: Map<String, List<Entry>>
         private val owners = ConcurrentHashMap<String, Owner>()
+        private val statementOwners = HashMap<String, Owner>()
+        private val statementNames = names.filter { SearchText.partyKey(it).isNotEmpty() }
+        private val statementCatalog by lazy {
+            Catalog(statementNames.map(::statementText)) { core(it, statementNonWord) }
+        }
+        private val statementExactKeys by lazy { statementNames.groupingBy(SearchText::partyKey).eachCount() }
+        private val statementKeys by lazy { statementNames.groupBy { SearchText.partyKey(statementText(it)) } }
 
         init {
-            val entries = names.map { Entry(SearchText.partyKey(it), core(it)) }
+            val entries = names.map { Entry(SearchText.partyKey(it), coreOf(it)) }
                 .filter { it.key.isNotEmpty() && it.core.isNotEmpty() }
                 .distinctBy { it.key }
             byKey = entries.associateBy { it.key }
@@ -143,11 +156,48 @@ object PartyMatch {
             if (key.isEmpty()) Owner.Unknown else owners.getOrPut(key) { resolve(name, key) }
         }
 
+        /** Statement-only spelling tolerance; does not change payment matching or bill identity. */
+        fun statementOwner(text: String): Owner = statementOwners.getOrPut(text) {
+            val lines = text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+            val first = lines.firstOrNull() ?: return@getOrPut Owner.Unknown
+            fun original(entry: Owner): Owner {
+                if (entry !is Owner.Party) return entry
+                val key = statementKeys.getValue(entry.key).singleOrNull()?.let(SearchText::partyKey)
+                    ?: return Owner.Ambiguous
+                return Owner.Party(key, entry.identity)
+            }
+            val firstKey = SearchText.partyKey(first)
+            if (statementExactKeys[firstKey] == 1) return@getOrPut Owner.Party(firstKey, firstKey)
+            if (statementExactKeys[firstKey] != null) return@getOrPut Owner.Ambiguous
+            val normalized = statementText(first)
+            val normalizedKey = SearchText.partyKey(normalized)
+            val normalizedCore = statementCatalog.coreOf(normalized)
+            statementCatalog.byKey[normalizedKey]?.let { return@getOrPut original(statementCatalog.party(it)) }
+            statementCatalog.exactCore(normalizedCore)?.let { return@getOrPut original(it) }
+
+            val words = normalizedCore.split(' ')
+            val spelling = statementCatalog.byKey.values.filter { entry ->
+                val expected = entry.core.split(' ')
+                words.size == expected.size && words.zip(expected).filter { (a, b) -> a != b }
+                    .singleOrNull()?.let { (a, b) -> oneEdit(a, b) } == true
+            }
+            original(statementCatalog.one(spelling) ?: Owner.Unknown).takeUnless { it == Owner.Unknown }?.let {
+                return@getOrPut it
+            }
+            val byName = original(statementCatalog.owner(normalized))
+            if (byName != Owner.Unknown) return@getOrPut byName
+
+            // Some imported records put a heading on line one. Only accept an exact catalog name below it.
+            original(statementCatalog.one(lines.drop(1).mapNotNull {
+                statementCatalog.byKey[SearchText.partyKey(statementText(it))]
+            }) ?: Owner.Unknown)
+        }
+
         private fun resolve(name: String, key: String): Owner {
             byKey[key]?.let { return party(it) }
-            val core = core(name)
+            val core = coreOf(name)
             if (core.isEmpty()) return Owner.Unknown
-            one(byCore[core].orEmpty() + byTight[core.replace(" ", "")].orEmpty())?.let { return it }
+            exactCore(core)?.let { return it }
             // The name is a catalog party plus more words (a city): the longest such party wins.
             val words = core.split(' ')
             for (n in words.size - 1 downTo 1) {
@@ -155,10 +205,14 @@ object PartyMatch {
                 if (head.joinToString("").length < 3) break
                 one(byCore[head.joinToString(" ")].orEmpty())?.let { return it }
             }
+
             // The name is the start of catalog parties' names: only one may fit.
             one(byLeadingWords[core].orEmpty())?.let { return it }
             return Owner.Unknown
         }
+
+        private fun exactCore(core: String): Owner? =
+            one(byCore[core].orEmpty() + byTight[core.replace(" ", "")].orEmpty())
 
         private fun one(found: List<Entry>): Owner? {
             val list = found.distinct()
@@ -171,6 +225,18 @@ object PartyMatch {
 
         private fun party(e: Entry): Owner.Party =
             Owner.Party(e.key, if (byTight.getValue(e.tight).size > 1) "${e.tight}~${e.key}" else e.tight)
+    }
+
+    private fun statementText(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFC).replace('\u00a0', ' ')
+            .replace('\u202f', ' ').replace("\u200b", "").replace("\ufeff", "")
+
+    private fun oneEdit(a: String, b: String): Boolean {
+        if (minOf(a.length, b.length) < 4 || kotlin.math.abs(a.length - b.length) > 1) return false
+        if (a.length == b.length) return a.indices.count { a[it] != b[it] } == 1
+        val (short, long) = if (a.length < b.length) a to b else b to a
+        val at = short.indices.firstOrNull { short[it] != long[it] } ?: short.length
+        return short.substring(at) == long.substring(at + 1)
     }
 
     @Volatile private var loader: ((PartyType) -> Collection<String>)? = null

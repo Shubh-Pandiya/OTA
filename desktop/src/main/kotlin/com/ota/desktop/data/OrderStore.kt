@@ -180,6 +180,14 @@ class OrderStore(private val db: Db, private val onChange: () -> Unit = {}, priv
 
     // ------------------------------------------------------------------ bills
 
+    fun liveBillIdsByOrder(): Map<String, List<String>> = db.read { c ->
+        c.query(
+            """select l.order_id, l.bill_id from order_bills l
+                join orders o on o.id = l.order_id join bills b on b.id = l.bill_id
+                where not l.deleted and not o.deleted and not b.deleted"""
+        ) { it.id("order_id") to it.id("bill_id") }.groupBy({ it.first }, { it.second })
+    }
+
     fun billsForOrder(orderId: String): List<Bill> = db.read { c ->
         c.query(
             "select ${BillSql.COLUMNS} from bills b join order_bills l on l.bill_id = b.id where l.order_id = ?::uuid and not l.deleted and not b.deleted order by b.bill_no",

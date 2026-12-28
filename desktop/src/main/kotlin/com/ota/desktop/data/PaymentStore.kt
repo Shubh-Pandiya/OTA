@@ -302,11 +302,10 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
             ) {
                 val bill = it.toBill()
                 // Parties typed on the bill win; otherwise those of its first order.
-                val own = bill.buyer.isNotBlank() && bill.supplier.isNotBlank()
                 BillListItem(
                     bill,
-                    SearchText.firstLine(if (own) bill.buyer else it.str("p_buyer")),
-                    SearchText.firstLine(if (own) bill.supplier else it.str("p_supplier"))
+                    SearchText.firstLine(bill.buyer.ifBlank { it.str("p_buyer") }),
+                    SearchText.firstLine(bill.supplier.ifBlank { it.str("p_supplier") })
                 )
             }
         }

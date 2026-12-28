@@ -43,9 +43,6 @@ import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
-import com.ota.desktop.data.AdviceFilter
-import com.ota.desktop.data.BillFilter
-import com.ota.desktop.data.OrderFilter
 
 /**
  * A buyer's or supplier's full history from the desktop's permanent store: orders, bills and
@@ -55,22 +52,23 @@ import com.ota.desktop.data.OrderFilter
 fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
     val app = LocalApp.current
     val nav = LocalNav.current
-    var openOnly by remember(party.id) { mutableStateOf(true) }
+    val unmatched = PartyBook.isUnmatched(party)
+    var openOnly by remember(party.id) { mutableStateOf(false) }
     var counterparty by remember(party.id) { mutableStateOf<PartyBook.Counterparty?>(null) }
     var editing by remember(party.id) { mutableStateOf(false) }
     val loaded by rememberLoad<Pair<PartyBook.Book, PaymentHabits.Habits?>?>(null, party) {
-        // The longest word of the name narrows the queries; PartyBook then matches names exactly as the app does.
-        val word = PartyBook.searchWord(party.name)
-        val orders = app.orders.list(OrderFilter(text = word), limit = 100_000)
-        val bills = app.payments.bills(BillFilter(text = word))
-        val advices = app.payments.search(AdviceFilter(text = word))
+        val orders = app.orders.list(limit = Int.MAX_VALUE)
+        val links = app.orders.liveBillIdsByOrder()
+        val bills = app.payments.bills()
+        val advices = app.payments.search()
         val book = PartyBook.build(
-            party.type, party.name,
-            orders.map { PartyBook.Order(it.id, it.orderNo, it.data.date, it.day?.let(SearchText::dayKey) ?: 0, it.data.buyer, it.data.supplier, it.billNos) },
-            bills.map { PartyBook.BillItem(it.bill, it.buyer, it.supplier) },
-            advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) }
+            party.type, party.name.takeUnless { unmatched },
+            orders.map { PartyBook.Order(it.id, it.orderNo, it.data.date, it.day?.let(SearchText::dayKey) ?: 0, it.data.buyer, it.data.supplier, it.billNos, links[it.id].orEmpty()) },
+            bills.map { PartyBook.BillItem(it.bill) },
+            advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) },
+            PartyType.entries.associateWith { type -> app.catalog.list(type).map { it.name } }
         )
-        val habits = if (party.type != PartyType.BUYER) null else {
+        val habits = if (unmatched || party.type != PartyType.BUYER) null else {
             val own = book.bills.map { it.bill }
             PaymentHabits.of(own, app.payments.settlements(own.map { it.id }))
         }
@@ -81,9 +79,13 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         val place = listOf(party.city, party.phone, party.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN $it" }.orEmpty()).filter { it.isNotBlank() }
-        PageHeader(party.name, (listOf(party.type.label) + place).joinToString(" · ")) {
+        val subtitle = if (unmatched) "No unique catalog match. Open a record to review the name entered."
+            else (listOf(party.type.label) + place).joinToString(" · ")
+        PageHeader(party.name, subtitle) {
             OutlinedButton(onClick = onBack) { IconText(Icons.AutoMirrored.Filled.ArrowBack, "All ${party.type.pluralLabel.lowercase()}") }
-            Button(onClick = { editing = !editing }) { IconText(Icons.Default.Edit, if (editing) "Close edit" else "Edit details") }
+            if (!unmatched) {
+                Button(onClick = { editing = !editing }) { IconText(Icons.Default.Edit, if (editing) "Close edit" else "Edit details") }
+            }
         }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1.8f).fillMaxHeight()) {
@@ -202,7 +204,7 @@ private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, ope
     sectionTitle("Bills", book.bills.size)
     item(key = "h-bills") {
         TableHeader(listOf(
-            Col("Bill", 0f, width = BILL_NO_W), Col("Date", 0f, width = DATE_W), Col(other.label, 2f),
+            Col("Bill", 0f, width = BILL_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f),
             Col("Amount", 0f, TextAlign.End, AMOUNT_W), Col("Balance due", 0f, TextAlign.End, AMOUNT_W), Col("Status", 0f, width = STATUS_W)
         ))
     }
@@ -212,7 +214,7 @@ private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, ope
         TableRow(false, { open(b.id) }) {
             Cell(b.billNo, 0f, bold = true, width = BILL_NO_W)
             Cell(b.billDate.dmy(), 0f, width = DATE_W)
-            Cell(e.other, 2f)
+            Cell(book.partyLabel(e.item.buyer, e.item.supplier, e.other), 2f)
             Cell(rupees(b.amount), 0f, TextAlign.End, width = AMOUNT_W)
             Cell(rupees(b.balance), 0f, TextAlign.End, bold = e.open, color = if (e.open) Brand.SaffronDark else Color.Unspecified, width = AMOUNT_W)
             Row(Modifier.width(STATUS_W)) { StatusPill(b.status) }
@@ -224,7 +226,7 @@ private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, op
     sectionTitle("Orders", book.orders.size)
     item(key = "h-orders") {
         TableHeader(listOf(
-            Col("Order", 0f, width = ORDER_NO_W), Col("Date", 0f, width = DATE_W), Col(other.label, 2f), Col("Bills", 1f),
+            Col("Order", 0f, width = ORDER_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f), Col("Bills", 1f),
             Col("Due", 0f, TextAlign.End, AMOUNT_W), Col("Status", 0f, width = STATUS_W)
         ))
     }
@@ -234,7 +236,7 @@ private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, op
         TableRow(false, { open(o.id) }) {
             Cell(OrderNumber.display(o.orderNo), 0f, bold = true, width = ORDER_NO_W)
             Cell(o.date, 0f, width = DATE_W)
-            Cell(e.other, 2f)
+            Cell(book.partyLabel(o.buyer, o.supplier, e.other), 2f)
             Cell(o.billNos.joinToString(", ").ifEmpty { "—" }, 1f)
             val due = e.bills.mapNotNull { it.balance }.filter { it > 0 }.sum()
             Cell(if (due > 0) rupees(due) else "—", 0f, TextAlign.End, width = AMOUNT_W)
@@ -247,7 +249,7 @@ private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, o
     sectionTitle("Payment advices", book.advices.size)
     item(key = "h-advices") {
         TableHeader(listOf(
-            Col("Advice", 0f, width = ADVICE_NO_W), Col("Date", 0f, width = DATE_W), Col(other.label, 2f), Col("Bills", 1f),
+            Col("Advice", 0f, width = ADVICE_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f), Col("Bills", 1f),
             Col("Paid", 0f, TextAlign.End, AMOUNT_W)
         ))
     }
@@ -257,7 +259,7 @@ private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, o
         TableRow(false, { open(a.id) }) {
             Cell(AdviceNumber.display(a.adviceNo), 0f, bold = true, width = ADVICE_NO_W)
             Cell(a.payDate.dmy(), 0f, width = DATE_W)
-            Cell(e.other, 2f)
+            Cell(book.partyLabel(a.buyer, a.supplier, e.other), 2f)
             Cell(a.billNos.joinToString(", ").ifEmpty { "—" }, 1f)
             Cell(rupees(a.paid), 0f, TextAlign.End, width = AMOUNT_W)
         }

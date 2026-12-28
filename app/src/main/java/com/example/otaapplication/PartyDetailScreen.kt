@@ -35,6 +35,7 @@ import com.example.otaapplication.data.BillQuery
 import com.example.otaapplication.data.OrderQuery
 import com.example.otaapplication.data.OrderSummary
 import com.example.otaapplication.data.Party
+import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.PartyBook
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentHabits
@@ -51,7 +52,6 @@ import kotlinx.coroutines.withContext
 private class PartyData(
     val book: PartyBook.Book,
     val orders: Map<String, OrderSummary>,
-    val bills: Map<String, BillListItem>,
     val advices: Map<String, AdviceSummary>,
     /** Buyers only: how they usually pay, from the bills on this phone. */
     val habits: PaymentHabits.Habits? = null
@@ -65,38 +65,42 @@ private class PartyData(
 fun PartyDetailScreen(
     party: Party,
     deps: PaymentDeps,
+    catalog: CatalogRepository,
     remoteChanges: Int,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onOpenOrder: (OrderSummary) -> Unit
 ) {
-    var openOnly by rememberSaveable(party.id) { mutableStateOf(true) }
+    val unmatched = PartyBook.isUnmatched(party)
+    var openOnly by rememberSaveable(party.id) { mutableStateOf(false) }
     var counterparty by rememberSaveable(party.id) { mutableStateOf<String?>(null) }
     var pages by remember { mutableStateOf<List<PaymentPage>>(emptyList()) }
     var version by remember { mutableIntStateOf(0) }
     val data by produceState<PartyData?>(null, party, version, remoteChanges) {
         value = withContext(Dispatchers.IO) {
             val orders = deps.orders.search(OrderQuery())
+            val links = deps.orders.liveBillIdsByOrder()
             val bills = deps.payments.bills(BillQuery())
             val advices = deps.payments.search("")
             val book = PartyBook.build(
-                party.type, party.name,
-                orders.map { PartyBook.Order(it.id, it.offerNo, it.date, runCatching { SearchText.dayKey(it.date) }.getOrDefault(0), it.buyer, it.supplier, it.billNos) },
-                bills.map { PartyBook.BillItem(it.bill, it.buyer, it.supplier) },
-                advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) }
+                party.type, party.name.takeUnless { unmatched },
+                orders.map { PartyBook.Order(it.id, it.offerNo, it.date, SearchText.dayKey(it.date), it.buyer, it.supplier, it.billNos, links[it.id].orEmpty()) },
+                bills.map { PartyBook.BillItem(it.bill) },
+                advices.map { PartyBook.Advice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.paid, it.billNos) },
+                PartyType.entries.associateWith { type -> catalog.list(type).map { it.name } }
             )
-            val habits = if (party.type != PartyType.BUYER) null else {
+            val habits = if (unmatched || party.type != PartyType.BUYER) null else {
                 val own = book.bills.map { it.bill }
                 PaymentHabits.of(own, deps.payments.settlements(own.map { it.id }))
             }
-            PartyData(book, orders.associateBy { it.id }, bills.associateBy { it.bill.id }, advices.associateBy { it.id }, habits)
+            PartyData(book, orders.associateBy { it.id }, advices.associateBy { it.id }, habits)
         }
     }
     BackHandler(enabled = pages.isEmpty()) { onBack() }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            PartyHeader(party, onBack, onEdit)
+            PartyHeader(party, onBack, onEdit.takeUnless { unmatched })
             AnimatedContent(
                 targetState = data,
                 transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
@@ -124,7 +128,7 @@ fun PartyDetailScreen(
 }
 
 @Composable
-private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: () -> Unit) {
+private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to ${party.type.pluralLabel.lowercase()}") }
         Box(
@@ -142,7 +146,9 @@ private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit ${party.type.label.lowercase()}") }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit ${party.type.label.lowercase()}") }
+        }
     }
 }
 
@@ -169,6 +175,9 @@ private fun PartyBookList(
         },
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (whole.unmatched) item(key = "unmatched") {
+            Text("No unique catalog match. Open a record to review the name entered.")
+        }
         item(key = "summary") { SummaryCard(focus) }
         data.habits?.let { habits -> item(key = "habits") { HabitsCard(habits) } }
         item(key = "filters") {
@@ -205,12 +214,13 @@ private fun PartyBookList(
         }
         section("bills", "Bills", Icons.AutoMirrored.Filled.ReceiptLong, shown.bills.size, if (openOnly) "No bills due" else "No bills")
         items(shown.bills, key = { "b" + it.bill.id }) { entry ->
-            val item = data.bills[entry.bill.id] ?: BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
+            val item = BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
             BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier.animateItem())
         }
         section("orders", "Orders", Icons.Default.History, shown.orders.size, if (openOnly) "No open orders" else "No orders")
         items(shown.orders, key = { "o" + it.order.id }) { entry ->
-            OrderRow(entry, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
+            val partyLabel = whole.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
+            OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
         }
         section("advices", "Payment advices", Icons.Default.Payments, shown.advices.size, if (openOnly) "No advices on bills still due" else "No payment advices")
         items(shown.advices, key = { "a" + it.advice.id }) { entry ->
@@ -348,7 +358,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun OrderRow(entry: PartyBook.OrderEntry, onClick: () -> Unit, modifier: Modifier) {
+private fun OrderRow(entry: PartyBook.OrderEntry, partyLabel: String, onClick: () -> Unit, modifier: Modifier) {
     val order = entry.order
     Surface(
         modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onClick),
@@ -361,7 +371,7 @@ private fun OrderRow(entry: PartyBook.OrderEntry, onClick: () -> Unit, modifier:
                 Text("Order ${OrderNumber.display(order.orderNo)}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 OrderStatePill(entry.state)
             }
-            Text(entry.other.ifEmpty { "—" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(partyLabel.ifEmpty { "—" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val bills = if (order.billNos.isEmpty()) "" else "Bill " + order.billNos.joinToString(", ")
             val due = entry.bills.mapNotNull { it.balance }.filter { it > 0 }.sum()
             Text(
