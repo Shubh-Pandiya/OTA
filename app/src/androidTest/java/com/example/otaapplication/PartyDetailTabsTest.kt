@@ -30,6 +30,9 @@ import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentRepository
 import com.example.otaapplication.ui.theme.OTAApplicationTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
@@ -89,7 +92,7 @@ class PartyDetailTabsTest {
         val deadline = SystemClock.uptimeMillis() + 10_000
         var seen = emptyList<String>()
         while (SystemClock.uptimeMillis() < deadline) {
-            val visible = nodes(instrumentation.uiAutomation.rootInActiveWindow).filter { it.isVisibleToUser }.toList()
+            val visible = visibleNodes()
             visible.firstOrNull { it.text?.toString() == text }?.let { return it }
             seen = visible.mapNotNull { it.text?.toString() }
             SystemClock.sleep(100)
@@ -97,36 +100,72 @@ class PartyDetailTabsTest {
         error("Could not find '$text'. Visible text: $seen")
     }
 
+    private fun visibleNodes(): List<AccessibilityNodeInfo> {
+        val automation = instrumentation.uiAutomation
+        automation.clearCache()
+        return nodes(automation.rootInActiveWindow).filter { it.isVisibleToUser }.toList()
+    }
+
     private fun input(command: String) {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input $command")).use { it.readBytes() }
     }
 
+    private fun bounds(text: String) = Rect().also { find(text).getBoundsInScreen(it) }
+
     private fun tap(text: String) {
-        val bounds = Rect().also { find(text).getBoundsInScreen(it) }
+        val bounds = bounds(text)
         input("tap ${bounds.centerX()} ${bounds.centerY()}")
     }
 
-    @Test fun tabsSwitchByTapAndSwipeAndSurviveReturningFromAnOrder() {
+    private fun screenshot(state: String) {
+        val name = InstrumentationRegistry.getArguments().getString("partyScreenshot") ?: return
+        val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        instrumentation.targetContext.openFileOutput("$name-$state.png", 0).use {
+            check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun tabsSwitchByTapAndSurviveReturningFromAnOrder() {
         showParty().use {
             find("Bill DEMO-1")
             tap("Orders 14")
             val order = "Order ${OrderNumber.display("120261201014")}"
             find(order)
-            InstrumentationRegistry.getArguments().getString("partyScreenshot")?.let { name ->
-                val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-                instrumentation.targetContext.openFileOutput("$name.png", 0).use {
-                    check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            }
             tap(order)
             tap("Return to party")
             find(order)
             tap("Bills 12")
-            val bill = Rect().also { find("Bill DEMO-1").getBoundsInScreen(it) }
-            val screen = Rect().also { instrumentation.uiAutomation.rootInActiveWindow.getBoundsInScreen(it) }
-            val y = bill.centerY()
-            input("swipe ${screen.width() * 4 / 5} $y ${screen.width() / 5} $y 300")
+            find("Bill DEMO-1")
+            tap("Advices 0")
             find("No payment advices with this party")
+        }
+    }
+
+    @Test fun summaryScrollsOffscreenAndTabsStayPinnedWhenSwitching() {
+        showParty().use {
+            find("Bill DEMO-1")
+            find("Payment habits")
+            val initialTop = bounds("Bills 12").top
+            screenshot("top")
+            val screen = Rect().also { instrumentation.uiAutomation.rootInActiveWindow.getBoundsInScreen(it) }
+            val x = screen.centerX()
+            val from = screen.top + screen.height() * 4 / 5
+            val to = screen.top + screen.height() / 4
+            repeat(2) {
+                input("swipe $x $from $x $to 450")
+                instrumentation.uiAutomation.waitForIdle(500, 5_000)
+            }
+            screenshot("scrolled")
+            val pinnedTop = bounds("Bills 12").top
+            assertTrue("The tab bar should move up with the summary: $initialTop -> $pinnedTop", pinnedTop < initialTop)
+            assertFalse(visibleNodes().any { it.text?.toString() == "Payment habits" })
+            tap("Advices 0")
+            find("No payment advices with this party")
+            instrumentation.uiAutomation.waitForIdle(500, 5_000)
+            assertEquals("The empty tab should not move the pinned row", pinnedTop, bounds("Bills 12").top)
+            tap("Orders 14")
+            find("Order ${OrderNumber.display("120261201014")}")
+            assertEquals(pinnedTop, bounds("Bills 12").top)
         }
     }
 

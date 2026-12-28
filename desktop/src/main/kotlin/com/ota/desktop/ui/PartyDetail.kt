@@ -1,10 +1,13 @@
 package com.ota.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
@@ -33,12 +34,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +51,7 @@ import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
-import kotlinx.coroutines.launch
+import com.example.otaapplication.ui.rememberPartyTabScroll
 
 /**
  * A buyer's or supplier's full history from the desktop's permanent store: orders, bills and
@@ -105,56 +105,68 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
                     }
                 } else {
                     val focus = remember(whole, counterparty) { whole.view(openOnly = false, counterparty = counterparty?.key) }
-                    Summary(focus)
-                    loaded?.second?.let { Spacer(Modifier.height(12.dp)); Habits(it) }
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("Open only", openOnly) { openOnly = true }
-                        Chip("All", !openOnly) { openOnly = false }
-                        Spacer(Modifier.width(8.dp))
-                        if (whole.counterparties.size > 1) {
-                            Select(
-                                otherType.label, listOf<PartyBook.Counterparty?>(null) + whole.counterparties, counterparty, { counterparty = it },
-                                Modifier.width(320.dp),
-                                text = { c -> c?.let { if (it.outstanding > 0) "${it.name} · ${rupees(it.outstanding)} due" else it.name } ?: "All ${otherType.pluralLabel.lowercase()}" }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
                     val tabs = PartyBook.Tab.entries
-                    val pager = rememberPagerState(initialPage = (nav.partyTab ?: whole.defaultTab).ordinal) { tabs.size }
-                    val scope = rememberCoroutineScope()
-                    LaunchedEffect(pager, party.id) {
-                        snapshotFlow { pager.currentPage }.collect { nav.partyTab = tabs[it] }
-                    }
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        tabs.forEachIndexed { index, tab ->
-                            val count = remember(focus, openOnly, tab) { focus.count(tab, openOnly) }
-                            SegmentedButton(
-                                selected = pager.currentPage == index,
-                                onClick = { scope.launch { pager.animateScrollToPage(index) } },
-                                shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
-                                icon = {}
-                            ) { Text("${tab.label} $count") }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Panel(Modifier.fillMaxSize(), padding = PaddingValues(0.dp)) {
-                        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-                            val tab = tabs[page]
-                            val shown = remember(focus, openOnly, tab) { focus.forTab(tab, openOnly) }
-                            LazyColumn(Modifier.fillMaxSize()) {
-                                when (tab) {
-                                    PartyBook.Tab.ORDERS -> ordersTable(shown, otherType) { nav.go(Section.ORDERS, Target.Order(it)) }
-                                    PartyBook.Tab.BILLS -> billsTable(shown, otherType) { nav.go(Section.BILLS, Target.Bill(it)) }
-                                    PartyBook.Tab.ADVICES -> advicesTable(shown, otherType) { nav.go(Section.ADVICES, Target.Advice(it)) }
-                                }
-                                if (shown.count(tab, false) == 0) {
-                                    item(key = "empty") {
-                                        Text(tab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    var activeTab by remember(party.id) { mutableStateOf(nav.partyTab ?: whole.defaultTab) }
+                    val tabsIndex = 1
+                    val scroll = rememberPartyTabScroll(activeTab, 0.dp)
+                    val extraBottom = with(LocalDensity.current) { scroll.extraBottom.toDp() }
+                    val shown = remember(focus, openOnly, activeTab) { focus.forTab(activeTab, openOnly) }
+                    LaunchedEffect(party.id, activeTab) { nav.partyTab = activeTab }
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = scroll.list,
+                        contentPadding = PaddingValues(bottom = extraBottom)
+                    ) {
+                        item(key = "summary") {
+                            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Summary(focus)
+                                loaded?.second?.let { Habits(it) }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Chip("Open only", openOnly) { openOnly = true }
+                                    Chip("All", !openOnly) { openOnly = false }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (whole.counterparties.size > 1) {
+                                        Select(
+                                            otherType.label, listOf<PartyBook.Counterparty?>(null) + whole.counterparties, counterparty, { counterparty = it },
+                                            Modifier.width(320.dp),
+                                            text = { c -> c?.let { if (it.outstanding > 0) "${it.name} · ${rupees(it.outstanding)} due" else it.name } ?: "All ${otherType.pluralLabel.lowercase()}" }
+                                        )
                                     }
                                 }
+                            }
+                        }
+                        stickyHeader(key = "tabs") {
+                            SingleChoiceSegmentedButtonRow(
+                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(bottom = 8.dp)
+                            ) {
+                                tabs.forEachIndexed { index, tab ->
+                                    val count = remember(focus, openOnly, tab) { focus.count(tab, openOnly) }
+                                    SegmentedButton(
+                                        selected = activeTab == tab,
+                                        onClick = {
+                                            if (activeTab != tab) {
+                                                scroll.onTabClick(tab, tabsIndex)
+                                                activeTab = tab
+                                            }
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                                        icon = {}
+                                    ) { Text("${tab.label} $count") }
+                                }
+                            }
+                        }
+                        when (activeTab) {
+                            PartyBook.Tab.ORDERS -> ordersTable(shown, otherType) { nav.go(Section.ORDERS, Target.Order(it)) }
+                            PartyBook.Tab.BILLS -> billsTable(shown, otherType) { nav.go(Section.BILLS, Target.Bill(it)) }
+                            PartyBook.Tab.ADVICES -> advicesTable(shown, otherType) { nav.go(Section.ADVICES, Target.Advice(it)) }
+                        }
+                        if (shown.count(activeTab, false) == 0) {
+                            item(key = "empty") {
+                                Text(
+                                    activeTab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
                             }
                         }
                     }
@@ -234,7 +246,7 @@ private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, ope
     }
     items(book.bills, key = { "b" + it.bill.id }) { e ->
         val b = e.bill
-        TableRow(false, { open(b.id) }) {
+        PartyTableRow({ open(b.id) }) {
             Cell(b.billNo, 0f, bold = true, width = BILL_NO_W)
             Cell(b.billDate.dmy(), 0f, width = DATE_W)
             Cell(book.partyLabel(e.item.buyer, e.item.supplier, e.other), 2f)
@@ -254,7 +266,7 @@ private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, op
     }
     items(book.orders, key = { "o" + it.order.id }) { e ->
         val o = e.order
-        TableRow(false, { open(o.id) }) {
+        PartyTableRow({ open(o.id) }) {
             Cell(OrderNumber.display(o.orderNo), 0f, bold = true, width = ORDER_NO_W)
             Cell(o.date, 0f, width = DATE_W)
             Cell(book.partyLabel(o.buyer, o.supplier, e.other), 2f)
@@ -275,7 +287,7 @@ private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, o
     }
     items(book.advices, key = { "a" + it.advice.id }) { e ->
         val a = e.advice
-        TableRow(false, { open(a.id) }) {
+        PartyTableRow({ open(a.id) }) {
             Cell(AdviceNumber.display(a.adviceNo), 0f, bold = true, width = ADVICE_NO_W)
             Cell(a.payDate.dmy(), 0f, width = DATE_W)
             Cell(book.partyLabel(a.buyer, a.supplier, e.other), 2f)
@@ -283,6 +295,11 @@ private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, o
             Cell(rupees(a.paid), 0f, TextAlign.End, width = AMOUNT_W)
         }
     }
+}
+
+@Composable
+private fun PartyTableRow(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) { TableRow(false, onClick, content) }
 }
 
 @Composable

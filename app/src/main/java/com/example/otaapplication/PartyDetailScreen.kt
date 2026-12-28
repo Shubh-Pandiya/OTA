@@ -11,13 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.example.otaapplication.ui.icons.*
@@ -30,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,12 +43,12 @@ import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
+import com.example.otaapplication.ui.rememberPartyTabScroll
 import com.example.otaapplication.ui.theme.BillPendingContainer
 import com.example.otaapplication.ui.theme.BillReceivedContainer
 import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnBillReceivedContainer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The book of one party plus what the cards need to open each record. */
@@ -178,30 +176,39 @@ private fun PartyBookList(
     val whole = data.book
     val focus = remember(whole, counterparty) { whole.view(openOnly = false, counterparty = counterparty) }
     val tabs = PartyBook.Tab.entries
-    val pager = rememberPagerState(initialPage = (selectedTab ?: whole.defaultTab).ordinal) { tabs.size }
-    val scope = rememberCoroutineScope()
-    val reportTab by rememberUpdatedState(onTabChange)
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.currentPage }.collect { reportTab(tabs[it]) }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val summaryMaxHeight = (maxHeight - 200.dp).coerceAtLeast(maxHeight * 0.45f)
-        Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.heightIn(max = summaryMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+    var activeTab by rememberSaveable { mutableStateOf(selectedTab ?: whole.defaultTab) }
+    val tabsIndex = 1
+    val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+    val scroll = rememberPartyTabScroll(activeTab, bottomPadding)
+    val extraBottom = with(LocalDensity.current) { scroll.extraBottom.toDp() }
+    val shown = remember(focus, activeTab, openOnly) { focus.forTab(activeTab, openOnly) }
+    LaunchedEffect(activeTab) { onTabChange(activeTab) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = scroll.list,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding + extraBottom),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "summary") {
+            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (whole.unmatched) Text("No unique catalog match. Open a record to review the name entered.")
                 SummaryCard(focus)
                 data.habits?.let { HabitsCard(it) }
                 PartyFilters(whole, openOnly, onOpenOnlyChange, counterparty, onCounterpartyChange)
             }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        }
+        stickyHeader(key = "tabs") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
                 tabs.forEachIndexed { index, tab ->
                     val count = remember(focus, tab, openOnly) { focus.count(tab, openOnly) }
                     SegmentedButton(
-                        selected = pager.currentPage == index,
-                        onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        selected = activeTab == tab,
+                        onClick = {
+                            if (activeTab != tab) {
+                                scroll.onTabClick(tab, tabsIndex)
+                                activeTab = tab
+                            }
+                        },
                         shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
                         icon = {}
                     ) {
@@ -209,10 +216,8 @@ private fun PartyBookList(
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
-                PartyRecordList(tabs[page], data, focus, openOnly, onOpenOrder, onOpenBill, onOpenAdvice)
-            }
         }
+        partyRecords(activeTab, data, shown, openOnly, onOpenOrder, onOpenBill, onOpenAdvice)
     }
 }
 
@@ -258,47 +263,37 @@ private fun PartyFilters(
     }
 }
 
-@Composable
-private fun PartyRecordList(
+private fun LazyListScope.partyRecords(
     tab: PartyBook.Tab,
     data: PartyData,
-    focus: PartyBook.Book,
+    shown: PartyBook.Book,
     openOnly: Boolean,
     onOpenOrder: (String) -> Unit,
     onOpenBill: (String) -> Unit,
     onOpenAdvice: (String) -> Unit
 ) {
-    val shown = remember(focus, tab, openOnly) { focus.forTab(tab, openOnly) }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = WindowInsets.navigationBars.asPaddingValues().let {
-            PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = it.calculateBottomPadding() + 24.dp)
-        },
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (shown.count(tab, false) == 0) item(key = "empty") {
-            Text(tab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-        }
-        items(shown.bills, key = { "b" + it.bill.id }) { entry ->
-            val item = BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
-            BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier.animateItem())
-        }
-        items(shown.orders, key = { "o" + it.order.id }) { entry ->
-            val partyLabel = shown.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
-            OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
-        }
-        items(shown.advices, key = { "a" + it.advice.id }) { entry ->
-            data.advices[entry.advice.id]?.let { AdviceCard(it, onClick = { onOpenAdvice(entry.advice.id) }, modifier = Modifier.animateItem()) }
-        }
-        item(key = "note") {
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "Open items are always here. Older settled records are on the desktop.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    if (shown.count(tab, false) == 0) item(key = "empty") {
+        Text(tab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
+    }
+    items(shown.bills, key = { "b" + it.bill.id }) { entry ->
+        val item = BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
+        BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier.animateItem())
+    }
+    items(shown.orders, key = { "o" + it.order.id }) { entry ->
+        val partyLabel = shown.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
+        OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
+    }
+    items(shown.advices, key = { "a" + it.advice.id }) { entry ->
+        data.advices[entry.advice.id]?.let { AdviceCard(it, onClick = { onOpenAdvice(entry.advice.id) }, modifier = Modifier.animateItem()) }
+    }
+    item(key = "note") {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Open items are always here. Older settled records are on the desktop.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
