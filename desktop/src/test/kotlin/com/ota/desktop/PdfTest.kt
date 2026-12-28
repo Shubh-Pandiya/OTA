@@ -46,7 +46,7 @@ class PdfTest {
         val file = OrderPdf.write(data, File(out, "order-sample.pdf"))
         val (text, pages) = render(file)
         assertEquals(1, pages)
-        assertTrue(file.length() < 200_000, "order PDF is ${file.length()} bytes")
+        assertTrue(file.length() < 45_000, "order PDF is ${file.length()} bytes")
         // Plain rates print as rupees with two decimals under a "RATES (₹)" header.
         listOf("ORDER FORM", "Offer No: 420261108001", "250 Mtr", "10 Than", "100 kg", "Shree Ganesh Garments", "Agent's Signature", "RATES (₹)",
             "145.00", "3,200.00", "90.00", "SINCE 1991")

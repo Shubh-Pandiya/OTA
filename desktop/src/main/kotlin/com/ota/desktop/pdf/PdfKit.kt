@@ -1,11 +1,15 @@
 package com.ota.desktop.pdf
 
+import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDPageContentStream
+import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.font.PDType0Font
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject
 import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import org.apache.pdfbox.util.Matrix
 import java.awt.Color
 import java.io.File
 
@@ -144,24 +148,39 @@ class PdfKit private constructor(private val doc: PDDocument) : AutoCloseable {
         out.restoreGraphicsState()
     }
 
-    /** A vector mark (logo/stamp) filled into the square [l, t]–[l+size, t+size]. */
+    private val marks = HashMap<Pair<List<PathOp>, Color>, PDFormXObject>()
+
+    /**
+     * A vector mark (logo/stamp) filled into the square [l, t]–[l+size, t+size]. The path is written
+     * once per file as a form XObject in its own integer viewport units and placed with a transform,
+     * so repeated letterheads share it and coordinates stay short.
+     */
     fun mark(ops: List<PathOp>, l: Float, t: Float, size: Float, color: Color) {
+        val form = marks.getOrPut(ops to color) { markForm(ops, color) }
         val k = size / Marks.VIEWPORT
-        fun px(v: Float) = l + v * k
-        fun py(v: Float) = fy(t + v * k)
         out.saveGraphicsState()
-        out.setNonStrokingColor(color)
-        for (op in ops) {
-            val c = op.coords
-            when (op.cmd) {
-                'M' -> out.moveTo(px(c[0]), py(c[1]))
-                'L' -> out.lineTo(px(c[0]), py(c[1]))
-                'C' -> out.curveTo(px(c[0]), py(c[1]), px(c[2]), py(c[3]), px(c[4]), py(c[5]))
-                'Z' -> out.closePath()
-            }
-        }
-        out.fill()
+        out.transform(Matrix(k, 0f, 0f, -k, l, fy(t)))
+        out.drawForm(form)
         out.restoreGraphicsState()
+    }
+
+    private fun markForm(ops: List<PathOp>, color: Color): PDFormXObject {
+        val form = PDFormXObject(doc)
+        form.bBox = PDRectangle(0f, 0f, Marks.VIEWPORT, Marks.VIEWPORT)
+        form.resources = PDResources()
+        val sb = StringBuilder(ops.size * 24)
+        fun n(v: Float) {
+            val r = Math.round(v * 100.0)
+            if (r % 100 == 0L) sb.append(r / 100) else sb.append(java.math.BigDecimal.valueOf(r, 2).stripTrailingZeros().toPlainString())
+        }
+        sb.append(String.format(java.util.Locale.ROOT, "%.4f %.4f %.4f rg\n", color.red / 255f, color.green / 255f, color.blue / 255f))
+        for (op in ops) {
+            op.coords.forEach { n(it); sb.append(' ') }
+            sb.append(when (op.cmd) { 'M' -> "m"; 'L' -> "l"; 'C' -> "c"; else -> "h" }).append('\n')
+        }
+        sb.append("f\n")
+        form.contentStream.createOutputStream(COSName.FLATE_DECODE).use { it.write(sb.toString().toByteArray(Charsets.US_ASCII)) }
+        return form
     }
 
     fun save(file: File) {

@@ -332,6 +332,9 @@ class AccountsTest {
         val xlsx = AccountsExport.xlsx(File(out, "accounts.xlsx"), ReportKind.entries.map { reports.report(it, null, day) })
         ZipFile(xlsx).use { z -> assertEquals(ReportKind.entries.size, z.entries().toList().count { it.name.startsWith("xl/worksheets/sheet") }) }
         val pdf = AccountsExport.pdf(File(out, "commission.pdf"), com)
+        // Every table repeats the letterhead; the logo is stored once (8 copies made this 95 KB).
+        val all = AccountsExport.pdf(File(out, "all-reports.pdf"), ReportKind.entries.map { reports.report(it, null, day) })
+        assertTrue(all.length() < 45_000, "all-reports PDF is ${all.length()} bytes")
         val text = Loader.loadPDF(pdf).use { PDFTextStripper().getText(it) }
         assertTrue("(₹)" in text, text)
         assertTrue("1,50,000.00" in text && "3,000.00" in text, text)

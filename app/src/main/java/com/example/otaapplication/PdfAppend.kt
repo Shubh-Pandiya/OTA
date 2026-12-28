@@ -66,8 +66,7 @@ object PdfAppend {
             }
             // Fit the image below the caption, keeping its shape, centred and top-aligned.
             val boxW = PAGE_W - 2 * MARGIN
-            val boxH = PAGE_H - 2 * MARGIN - CAPTION_GAP
-            val scale = minOf(boxW / w, boxH / h)
+            val scale = fitScale(w, h)
             val dw = w * scale
             val dh = h * scale
             val x = MARGIN + (boxW - dw) / 2
@@ -104,6 +103,10 @@ object PdfAppend {
         )
         return out.toByteArray()
     }
+
+    /** Points per image pixel when a [w] x [h] image is fitted to its page below the caption. */
+    internal fun fitScale(w: Int, h: Int): Float =
+        minOf((PAGE_W - 2 * MARGIN) / w, (PAGE_H - 2 * MARGIN - CAPTION_GAP) / h)
 
     /** Width, height and colour components from the JPEG's start-of-frame marker. */
     internal fun jpegInfo(jpeg: ByteArray): Triple<Int, Int, Int> {

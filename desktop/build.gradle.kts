@@ -262,14 +262,17 @@ val copyShared by tasks.registering(Sync::class) {
     into(sharedOut.map { it.dir("com/example/otaapplication") })
 }
 
-// Letterhead logo and stamp vector paths, read from the Android resources.
+// Letterhead logo and stamp vector paths and the PDF fonts, read from the Android resources.
 val marksOut = layout.buildDirectory.dir("generated/shared/resources")
 val copyMarks by tasks.registering {
     val logoXml = rootDir.resolve("../app/src/main/res/values/pdf_marks.xml")
     val stamp = rootDir.resolve("../app/src/main/res/raw/stamp_path.txt")
+    val fonts = rootDir.resolve("../app/src/main/assets/fonts")
     inputs.files(logoXml, stamp)
+    inputs.dir(fonts)
     outputs.dir(marksOut)
     doLast {
+        fonts.copyRecursively(marksOut.get().dir("fonts").asFile, overwrite = true)
         val dir = marksOut.get().dir("marks").asFile.apply { mkdirs() }
         val logo = Regex("""<string name="logo_path"[^>]*>([^<]+)</string>""").find(logoXml.readText())!!.groupValues[1].trim()
         dir.resolve("logo_path.txt").writeText(logo)

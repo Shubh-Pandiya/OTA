@@ -1,10 +1,11 @@
 package com.example.otaapplication
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Environment
 import android.text.Layout
@@ -18,6 +19,7 @@ import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Payment advice PDF, in the same style as the order form. Written to
@@ -30,6 +32,9 @@ object AdvicePdf {
     private const val LEFT = 40f
     private const val RIGHT = 555f
     private const val BOTTOM = 780f
+    /** Attachment photos print at about this resolution; plenty to read a cheque or a receipt. */
+    private const val PHOTO_DPI = 160
+    private const val PHOTO_QUALITY = 80
     private val orange = Color.parseColor("#FF6F00")
     private val dateFormat = DateTimeFormatter.ofPattern("dd-MM-yyyy")
     private val money: NumberFormat = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN")).apply {
@@ -65,6 +70,13 @@ object AdvicePdf {
         val file = fileFor(advice).let { it.parentFile?.mkdirs(); PublicFiles.writable(it) }
         val store = AdviceImageFiles.forContext(context)
         val images = advice.images.mapNotNull { store.read(AdviceImageFiles.path(advice.id, it)) }
+        FileOutputStream(file).use { it.write(pdfBytes(context, advice, images)) }
+        return file
+    }
+
+    /** The advice pages followed by one page per stored image in [stored]. */
+    internal fun pdfBytes(context: Context, advice: PaymentAdvice, stored: List<ByteArray>): ByteArray {
+        val images = stored.map(::forPage)
         val base = render(context, advice, if (images.isEmpty()) emptyList() else null)
         val bytes = if (images.isEmpty()) base else try {
             PdfAppend.appendJpegPages(base, images.mapIndexed { i, img ->
@@ -75,8 +87,7 @@ object AdvicePdf {
             android.util.Log.w("AdvicePdf", "JPEG append failed, drawing images instead", e)
             render(context, advice, images)
         }
-        FileOutputStream(file).use { it.write(bytes) }
-        return file
+        return bytes
     }
 
     private fun caption(advice: PaymentAdvice, index: Int, count: Int) =
@@ -86,7 +97,9 @@ object AdvicePdf {
     /** The advice pages, plus [drawnImages] drawn as pages (null = none, appended later). */
     private fun render(context: Context, advice: PaymentAdvice, drawnImages: List<ByteArray>?): ByteArray {
         val doc = PdfDocument()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val fontRegular = PdfFonts.regular(context)
+        val fontBold = PdfFonts.bold(context)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular }
         var pageNo = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
         var canvas = page.canvas
@@ -94,15 +107,15 @@ object AdvicePdf {
         // ---- Letterhead (same as the order form)
         PdfMarks.drawLogo(context, canvas, RectF(LEFT, 40f, LEFT + 60f, 100f))
         val centerX = PAGE_W / 2f
-        paint.color = Color.BLACK; paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 9f; paint.textAlign = Paint.Align.RIGHT
+        paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9f; paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("Mob.: 94250-57961", RIGHT, 45f, paint); canvas.drawText("94068-03061", RIGHT, 58f, paint)
         paint.textAlign = Paint.Align.CENTER; paint.textSize = 18f; paint.color = orange
         canvas.drawText("ONKAR TEXTILE AGENCY", centerX, 55f, paint)
         paint.color = Color.BLACK; paint.textSize = 11f
         canvas.drawText("TEXTILE INDENTING AGENT — SINCE 1991", centerX, 72f, paint)
-        paint.typeface = Typeface.DEFAULT; paint.textSize = 10f
+        paint.typeface = fontRegular; paint.textSize = 10f
         canvas.drawText("290, M.T. Cloth Market, INDORE - 452 002 (M.P.)", centerX, 88f, paint)
-        paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 12f
+        paint.typeface = fontBold; paint.textSize = 12f
         canvas.drawText("PAYMENT ADVICE", centerX, 112f, paint)
 
         paint.textAlign = Paint.Align.LEFT; paint.textSize = 11f
@@ -111,7 +124,7 @@ object AdvicePdf {
         canvas.drawText("Date: ${advice.payDate.format(dateFormat)}", RIGHT, 135f, paint)
 
         // ---- Paid by / Paid to: long names wrap in full; both boxes grow to the taller one and everything below moves down.
-        val partyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; typeface = Typeface.DEFAULT }
+        val partyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 11f; typeface = fontRegular }
         val buyerLayout = layout(advice.buyer, 245, partyPaint)
         val supplierLayout = layout(advice.supplier, 245, partyPaint)
         val boxBottom = maxOf(195f, 166f + maxOf(buyerLayout.height, supplierLayout.height) + 5f)
@@ -124,9 +137,9 @@ object AdvicePdf {
         drawLayout(canvas, supplierLayout, 302.5f, 166f)
 
         // ---- Mode / reference
-        paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 10f
+        paint.typeface = fontBold; paint.textSize = 10f
         canvas.drawText("PAYMENT MODE:", LEFT, 214f + shift, paint)
-        paint.typeface = Typeface.DEFAULT
+        paint.typeface = fontRegular
         val modeText = buildString {
             append(advice.mode.label)
             if (advice.reference.isNotBlank()) append("   ${advice.mode.referenceLabel.substringBefore(" (")}: ${advice.reference}")
@@ -139,7 +152,7 @@ object AdvicePdf {
         fun header() {
             paint.style = Paint.Style.FILL; paint.color = orange
             canvas.drawRect(LEFT, y, RIGHT, y + 22f, paint)
-            paint.color = Color.WHITE; paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 8.5f
+            paint.color = Color.WHITE; paint.typeface = fontBold; paint.textSize = 8.5f
             cols.forEach { c ->
                 if (c.numeric) {
                     // Rupee columns: the title, with "(₹)" under it.
@@ -170,8 +183,8 @@ object AdvicePdf {
         }
         header()
         gridTop = tableTop
-        val cellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9f }
-        val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 7.5f; color = Color.DKGRAY }
+        val cellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 9f }
+        val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 7.5f; color = Color.DKGRAY }
         advice.lines.forEachIndexed { i, line ->
             val bill = line.bill
             val a = line.amounts
@@ -180,7 +193,7 @@ object AdvicePdf {
             val cdNote = a.cdPercent?.let { "(${trimPercent(it)}%)" }
             val rowH = maxOf(20f, billNoLayout.height + (lrLayout?.height ?: 0) + 8f, if (cdNote != null) 26f else 0f)
             if (y + rowH > BOTTOM) newPage()
-            paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = Typeface.DEFAULT; paint.textSize = 9f
+            paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = fontRegular; paint.textSize = 9f
             paint.textAlign = Paint.Align.LEFT
             canvas.drawText("${i + 1}", cols[0].x0 + 4f, y + 14f, paint)
             drawLayout(canvas, billNoLayout, cols[1].x0 + 4f, y + 5f)
@@ -203,7 +216,7 @@ object AdvicePdf {
         if (y + 22f > BOTTOM) newPage()
         paint.style = Paint.Style.FILL; paint.color = Color.argb(28, 255, 111, 0)
         canvas.drawRect(LEFT, y, RIGHT, y + 22f, paint)
-        paint.color = Color.BLACK; paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 9f; paint.textAlign = Paint.Align.LEFT
+        paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9f; paint.textAlign = Paint.Align.LEFT
         canvas.drawText("TOTAL", cols[1].x0 + 4f, y + 15f, paint)
         paint.textAlign = Paint.Align.RIGHT
         listOf(4 to t.paid, 5 to t.cashDiscount, 6 to t.goodsReturn, 7 to t.rateDiff, 8 to t.claim, 9 to t.settled).forEach { (col, v) ->
@@ -217,7 +230,7 @@ object AdvicePdf {
         val claimNotes = advice.lines.filter { it.amounts.claim != null && it.amounts.claimNote.isNotBlank() }
             .joinToString("\n") { "Bill ${it.bill.billNo}: ${it.amounts.claimNote.trim()}" }
         if (claimNotes.isNotEmpty()) {
-            val notesLayout = layout("Claim / defect\n$claimNotes", (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9f; color = Color.DKGRAY })
+            val notesLayout = layout("Claim / defect\n$claimNotes", (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 9f; color = Color.DKGRAY })
             if (y + notesLayout.height + 12f > BOTTOM) {
                 doc.finishPage(page); pageNo++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create()); canvas = page.canvas
@@ -229,7 +242,7 @@ object AdvicePdf {
 
         // ---- Summary
         val remarksLayout = advice.remarks.takeIf { it.isNotBlank() }?.let {
-            layout(it, (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f })
+            layout(it, (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 10f })
         }
         val rows = if (t.claim != 0.0) 6 else 5
         val summaryH = 30f + rows * 16f + 20f + (remarksLayout?.let { it.height + 30f } ?: 0f) + 130f
@@ -242,7 +255,7 @@ object AdvicePdf {
         paint.style = Paint.Style.STROKE; canvas.drawRect(boxLeft, y, RIGHT, y + rows * 16f + 30f, paint); paint.style = Paint.Style.FILL
         var sy = y + 16f
         fun summary(label: String, value: String, bold: Boolean = false) {
-            paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT; paint.textSize = 10f
+            paint.typeface = if (bold) fontBold else fontRegular; paint.textSize = 10f
             paint.textAlign = Paint.Align.LEFT; canvas.drawText(label, boxLeft + 8f, sy, paint)
             paint.textAlign = Paint.Align.RIGHT; canvas.drawText(value, RIGHT - 8f, sy, paint)
             sy += 16f
@@ -259,11 +272,11 @@ object AdvicePdf {
         summary("Balance (Dr/Cr)", balance, bold = true)
 
         // Left of the summary box: count of bills.
-        paint.textAlign = Paint.Align.LEFT; paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 10f
+        paint.textAlign = Paint.Align.LEFT; paint.typeface = fontBold; paint.textSize = 10f
         canvas.drawText("Bills covered: ${advice.lines.size}", LEFT, y + 16f, paint)
         y = sy + 10f
         remarksLayout?.let {
-            paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 11f; paint.textAlign = Paint.Align.LEFT
+            paint.typeface = fontBold; paint.textSize = 11f; paint.textAlign = Paint.Align.LEFT
             canvas.drawText("REMARKS:", LEFT, y + 10f, paint)
             drawLayout(canvas, it, LEFT, y + 16f)
             y += it.height + 30f
@@ -271,7 +284,7 @@ object AdvicePdf {
 
         // ---- Signature
         val sigY = y + 110f
-        paint.typeface = Typeface.DEFAULT_BOLD; paint.textSize = 10f; paint.textAlign = Paint.Align.LEFT
+        paint.typeface = fontBold; paint.textSize = 10f; paint.textAlign = Paint.Align.LEFT
         paint.style = Paint.Style.STROKE; canvas.drawLine(415f, sigY, RIGHT, sigY, paint); paint.style = Paint.Style.FILL
         canvas.drawText("Agent's Signature", 445f, sigY + 15f, paint)
         PdfMarks.drawStamp(context, canvas, RectF(410f, sigY - 105f, 510f, sigY - 5f))
@@ -280,7 +293,7 @@ object AdvicePdf {
         drawnImages?.forEachIndexed { i, image ->
             pageNo++
             val imagePage = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
-            drawImagePage(imagePage.canvas, image, caption(advice, i, drawnImages.size))
+            drawImagePage(context, imagePage.canvas, image, caption(advice, i, drawnImages.size))
             doc.finishPage(imagePage)
         }
         try {
@@ -290,8 +303,8 @@ object AdvicePdf {
         }
     }
 
-    private fun drawImagePage(canvas: android.graphics.Canvas, image: ByteArray, caption: String) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.BLACK }
+    private fun drawImagePage(context: Context, canvas: android.graphics.Canvas, image: ByteArray, caption: String) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.BLACK; typeface = PdfFonts.regular(context) }
         canvas.drawText(caption, LEFT, 51f, paint)
         val bitmap = AdviceImageImport.thumbnail(image, AdviceImageImport.MAX_EDGE) ?: return
         try {
@@ -304,6 +317,31 @@ object AdvicePdf {
             canvas.drawBitmap(bitmap, null, RectF(left, 70f, left + w, 70f + h), Paint(Paint.FILTER_BITMAP_FLAG))
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * The JPEG for an attachment page: the stored photo scaled down to about [PHOTO_DPI] at the
+     * size it prints on the page, or the stored bytes when they are already about that small.
+     * The stored photo itself is never changed.
+     */
+    internal fun forPage(jpeg: ByteArray): ByteArray {
+        val (w, h) = runCatching { PdfAppend.jpegInfo(jpeg) }.getOrNull() ?: return jpeg
+        val k = PdfAppend.fitScale(w, h) / 72f * PHOTO_DPI
+        if (k > 0.85f) return jpeg
+        val tw = maxOf(1, (w * k).roundToInt())
+        val th = maxOf(1, (h * k).roundToInt())
+        val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply {
+            inSampleSize = Integer.highestOneBit(maxOf(1, minOf(w / tw, h / th)))
+        }) ?: return jpeg
+        val scaled = Bitmap.createScaledBitmap(decoded, tw, th, true)
+        if (scaled !== decoded) decoded.recycle()
+        return try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, PHOTO_QUALITY, out)
+            out.toByteArray().takeIf { it.size < jpeg.size } ?: jpeg
+        } finally {
+            scaled.recycle()
         }
     }
 
