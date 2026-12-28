@@ -276,6 +276,29 @@ keeps the stored row when an incoming update has an older `client_updated_at`. N
 `updated_at`, `archived_at` or `created_by`; the server sets them. A `23505` error on `orders`
 or `payment_advices` means that order / advice number is already taken.
 
+## Revision-aware record edits (cloud contract)
+
+`20261228184334_edit_conflict_revisions.sql` adds server-owned `rev` and `updated_by`
+to orders, bills, advices, their dependent rows and their tombstones in both environments.
+`updated_at` remains the pull cursor. Existing records start at revision `1` with an unknown
+editor. Legacy endpoints keep their timestamp rules; accepted legacy edits also get a revision.
+On upgrade, clients must establish bases for existing local rows before using the guarded RPC.
+For unsynced edits, match the saved server `updated_at` to establish that base; never assume a
+freshly read revision is the base of an older pending edit.
+
+`POST /rest/v1/rpc/ota_apply_record_edit` takes `p_rows`: one record's pending changes and
+revision checks. Each entry supplies `table` (unprefixed), `id`, `base_rev` (`0` for an ID absent
+from both the live table and tombstones), and `op` (`upsert`, `delete`, or `check`). Upserts supply
+`values`. Include the remembered revisions for unchanged rows with `check`; use `check_children`
+on the parent to detect newly attached dependents. Parent deletes always check for unlisted
+dependents and hard-delete them only when their revisions match.
+
+The RPC returns `{"applied":[...],"conflicts":[...]}`; each result has `table`, `id`, `current`
+and `deletion`. A conflict rejects the entire edit, not other record edits. To restore explicitly,
+submit the tombstone revision as `base_rev`. Apps using this contract must persist their own drafts
+and conflict state; no extra document copies are stored in the cloud. The RPC chooses production
+or test tables from the authenticated login.
+
 ## Archive, then purge
 
 1. **Pull** everything (as above) and commit it to the desktop database.
