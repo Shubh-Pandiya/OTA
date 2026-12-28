@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.15
+- Order and payment advice PDFs are about half the size, so they send faster on WhatsApp. They look the same, and the text can still be selected and copied.
+- Cheque and payment photos in an advice PDF are sized for the page, so they stay clear and readable but take less space.
+
 2.0.14
 - Scan a paper bill: on a new bill, tap Camera or Gallery, check what was read, and it fills in for you.
 - Scanning gets better with each bill you correct for a supplier, and every staff phone learns from it.
