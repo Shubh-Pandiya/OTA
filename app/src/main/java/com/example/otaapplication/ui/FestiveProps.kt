@@ -71,6 +71,11 @@ internal fun DrawScope.festiveFront(motif: FestiveMotif, a: CatAnchors, clock: F
         LILY -> earFlower(a.head, Color.White, Color(0xFFFFC94A))
         SANTA_HAT -> santaHat(a.head)
         PARTY_POPPER -> partyPopper(p)
+        REWRI -> rewri(p)
+        CHAKRA_BADGE -> chakraBadge(a)
+        EASTER_EGG -> easterEgg(p)
+        PHETA -> pheta(a.head)
+        SLATE -> slate(p)
         FEATHER -> feather(a.head, clock)
         COLOURS -> gulal(a)
         DIYA -> diya(p, clock)
@@ -686,6 +691,73 @@ private fun DrawScope.partyPopper(p: Offset) {
     stick(purple, c + Offset(0f, -14f), c + Offset(-0.5f, -16f), 1.2f)
     dot(GOLD, c + Offset(2.5f, -11.5f), 1.15f)
     dot(Color(0xFFF16689), c + Offset(6f, -15f), 0.9f)
+}
+
+private fun DrawScope.rewri(p: Offset) {
+    val c = p + Offset(5f, -1.5f)
+    oval(Color(0xFFB47A40), c, 15f, 4f)
+    oval(Color(0xFFF5D79F), c + Offset(0f, -1f), 13f, 2.8f)
+    for (i in 0..2) {
+        val sweet = c + Offset((i - 1) * 4f, if (i == 1) -4f else -2.5f)
+        oval(Color(0xFFCD873F), sweet, 4.5f, 3.8f)
+        dot(Color(0xFFFFE6B7), sweet + Offset(-0.9f, -0.5f), 0.45f)
+        dot(Color(0xFFFFE6B7), sweet + Offset(0.7f, 0.4f), 0.45f)
+    }
+}
+
+private fun DrawScope.chakraBadge(a: CatAnchors) {
+    val c = neckPoint(a, 0.5f, 1f)
+    val blue = Color(0xFF17438C)
+    dot(Color.White, c, 4.7f)
+    ring(blue, c, 4.1f, 0.6f)
+    for (i in 0 until 24) {
+        stick(blue, c.at(0.8f, i * 15f), c.at(3.8f, i * 15f), 0.22f)
+    }
+    dot(blue, c, 0.9f)
+}
+
+private fun DrawScope.easterEgg(p: Offset) {
+    val c = p + Offset(6f, -7f)
+    val egg = shape {
+        moveTo(c.x, c.y - 7f)
+        cubicTo(c.x + 3.4f, c.y - 7f, c.x + 5.3f, c.y - 1f, c.x + 5.3f, c.y + 1f)
+        cubicTo(c.x + 5.3f, c.y + 8.5f, c.x - 5.3f, c.y + 8.5f, c.x - 5.3f, c.y + 1f)
+        cubicTo(c.x - 5.3f, c.y - 1f, c.x - 3.4f, c.y - 7f, c.x, c.y - 7f)
+        close()
+    }
+    fill(egg, Color(0xFFBA89D6))
+    clipPath(egg) {
+        for (i in -2..2) {
+            dot(Color(0xFFFFE48D), c + Offset(i * 2.2f, if (i % 2 == 0) 0.6f else -0.9f), 0.8f)
+        }
+        stick(Color(0xFFFBDAF2), c + Offset(-6f, 3.5f), c + Offset(6f, 3.5f), 1.1f)
+    }
+}
+
+private fun DrawScope.pheta(head: Offset) {
+    val c = head + Offset(-1f, -8f)
+    fill(shape {
+        moveTo(c.x - 6f, c.y + 2f)
+        lineTo(c.x - 7f, c.y - 4f)
+        lineTo(c.x - 4f, c.y - 10f)
+        lineTo(c.x + 2f, c.y - 6f)
+        lineTo(c.x + 5f, c.y + 1f)
+        close()
+    }, Color(0xFFE57522))
+    stick(Color(0xFFFFBC54), c + Offset(-6f, -1f), c + Offset(3.5f, -2f), 1.4f)
+    stick(Color(0xFFFFD483), c + Offset(-5f, -4.5f), c + Offset(0.5f, -5.7f), 1.1f)
+}
+
+private fun DrawScope.slate(p: Offset) {
+    val c = p + Offset(6f, -6.5f)
+    rotate(-12f, pivot = c) {
+        box(WOOD, c.x - 6.5f, c.y - 5f, 13f, 10f, 1f)
+        box(Color(0xFF315D56), c.x - 5.3f, c.y - 3.8f, 10.6f, 7.6f, 0.5f)
+        stick(Color.White, c + Offset(-3.3f, 1.5f), c + Offset(-1.7f, -2f), 0.55f)
+        stick(Color.White, c + Offset(-1.7f, -2f), c + Offset(0f, 1.5f), 0.55f)
+        stick(Color.White, c + Offset(-2.6f, 0.2f), c + Offset(-0.8f, 0.2f), 0.55f)
+        stick(Color(0xFFFFE9A3), c + Offset(2.5f, 2.3f), c + Offset(5.5f, 3.7f), 1.25f)
+    }
 }
 
 /** Choti Diwali: a phuljhadi, sparking. */

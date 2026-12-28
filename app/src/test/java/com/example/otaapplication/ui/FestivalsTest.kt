@@ -69,6 +69,33 @@ class FestivalsTest {
     }
 
     @Test
+    fun additionalFestivalsUseTheirOwnDatesAndRespectOverlaps() {
+        assertEquals("Lohri", on("2027-01-11"))
+        assertEquals("Lohri", on("2027-01-13"))
+        assertEquals("Makar Sankranti", on("2027-01-14"))
+        assertEquals("Republic Day", on("2027-01-24"))
+        assertEquals("Republic Day", on("2027-01-26"))
+        assertEquals("Good Friday", on("2027-03-26"))
+        assertEquals("Easter", on("2027-03-28"))
+        assertEquals("Maharashtra Day / Labour Day", on("2027-05-01"))
+        assertEquals("Ganesh Chaturthi", on("2027-09-04"))
+        assertEquals("Teachers' Day", on("2027-09-05"))
+    }
+
+    @Test
+    fun sharedDaysHaveOneEntryThatNamesBothFestivals() {
+        val sharedDays = mapOf(
+            "2027-04-14" to "Baisakhi & Ambedkar Jayanti",
+            "2027-11-14" to "Guru Nanak Jayanti & Children's Day"
+        )
+        for ((date, label) in sharedDays) {
+            val festival = Festivals.all.single { it.start == LocalDate.parse(date) }
+            assertEquals(label, festival.name)
+            assertTrue(festival.greeting.contains(label.substringAfter(" & ")))
+        }
+    }
+
+    @Test
     fun nothingAfterTheLastDateAndTheListIsInOrder() {
         assertEquals("Christmas", on("2027-12-25"))
         assertNull(on("2027-12-26"))
