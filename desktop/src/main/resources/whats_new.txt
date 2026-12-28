@@ -1,7 +1,7 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
-1.17.7
+1.17.8
 - If an order, bill or payment advice was changed here and on another device before syncing, nothing is overwritten: Conflicts (N) on Home and in Sync & Cloud shows both versions with the changes marked, so you choose which to keep.
 - A record deleted on one device but changed on another is also kept until you choose.
 
