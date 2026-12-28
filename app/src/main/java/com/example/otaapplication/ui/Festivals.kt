@@ -12,6 +12,7 @@ enum class FestiveMotif(val tint: Long, val ink: Long, val tintTop: Long = tint)
     GITA(0xFFEEF1FB, 0xFF2F4A9A),
     COW(0xFFF5F1E8, 0xFF6B5A3A),
     SANTA_HAT(0xFFFDEBEA, 0xFFB3261E),
+    PARTY_POPPER(0xFFF4EDFF, 0xFF603292),
     KITE(0xFFE8F3FD, 0xFF1C5A94),
     VEL(0xFFFFF0E0, 0xFFB23C17),
     VEENA(0xFFFFF8D9, 0xFF7A5C00),
@@ -100,6 +101,7 @@ object Festivals {
         f("2026-12-20", "Gita Jayanti", FestiveMotif.GITA, "Happy Gita Jayanti & Vaikuntha Ekadashi"),
         f("2026-12-23", "Datta Jayanti", FestiveMotif.COW),
         f("2026-12-25", "Christmas", FestiveMotif.SANTA_HAT, "Merry Christmas"),
+        f("2027-01-01", "New Year's Day", FestiveMotif.PARTY_POPPER, "Happy New Year"),
         f("2027-01-15", "Makar Sankranti", FestiveMotif.KITE, "Happy Makar Sankranti & Pongal"),
         f("2027-01-22", "Thai Poosam", FestiveMotif.VEL),
         f("2027-02-11", "Vasant Panchami", FestiveMotif.VEENA),
@@ -145,7 +147,8 @@ object Festivals {
         f("2027-10-31", "Bhai Dooj", FestiveMotif.TILAK),
         f("2027-11-04", "Chhath Puja", FestiveMotif.SOOP_SUN),
         f("2027-11-14", "Guru Nanak Jayanti", FestiveMotif.KHANDA, "Happy Gurpurab"),
-        f("2027-12-25", "Christmas", FestiveMotif.SANTA_HAT, "Merry Christmas")
+        f("2027-12-25", "Christmas", FestiveMotif.SANTA_HAT, "Merry Christmas"),
+        f("2028-01-01", "New Year's Day", FestiveMotif.PARTY_POPPER, "Happy New Year")
     )
 
     /**

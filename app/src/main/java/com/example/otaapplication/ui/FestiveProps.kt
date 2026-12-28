@@ -70,6 +70,7 @@ internal fun DrawScope.festiveFront(motif: FestiveMotif, a: CatAnchors, clock: F
         RAKHI -> rakhi(a)
         LILY -> earFlower(a.head, Color.White, Color(0xFFFFC94A))
         SANTA_HAT -> santaHat(a.head)
+        PARTY_POPPER -> partyPopper(p)
         FEATHER -> feather(a.head, clock)
         COLOURS -> gulal(a)
         DIYA -> diya(p, clock)
@@ -665,6 +666,26 @@ private fun DrawScope.coinPot(p: Offset, clock: Float) {
     oval(Color(0xFFFFC107), Offset(c.x + 6.4f, p.y - 0.7f), 3.4f, 1.2f)
     oval(Color(0xFFFFB300), Offset(c.x - 6f, p.y - 0.6f), 3f, 1.1f)
     sparkle(Offset(c.x + 3.4f, c.y - 9f), 1.4f + sin(clock * 3.2f) * 0.6f, Color(0xFFFFB300))
+}
+
+private fun DrawScope.partyPopper(p: Offset) {
+    val c = Offset(p.x + 5f, p.y - 7f)
+    val purple = Color(0xFF8650C4)
+    rotate(24f, pivot = c) {
+        fill(shape {
+            moveTo(c.x, c.y + 6f)
+            lineTo(c.x - 4.5f, c.y - 5f)
+            lineTo(c.x + 4.5f, c.y - 5f)
+            close()
+        }, purple)
+        stick(GOLD, c + Offset(-2.8f, -1f), c + Offset(2.5f, 0f), 1.2f)
+        oval(Color(0xFF603292), c + Offset(0f, -5f), 9f, 2.5f)
+    }
+    stick(Color(0xFFF16689), c + Offset(-3.5f, -9f), c + Offset(-5.5f, -11.5f), 1.3f)
+    stick(Color(0xFF2C9B89), c + Offset(4.5f, -9f), c + Offset(7f, -10.5f), 1.4f)
+    stick(purple, c + Offset(0f, -14f), c + Offset(-0.5f, -16f), 1.2f)
+    dot(GOLD, c + Offset(2.5f, -11.5f), 1.15f)
+    dot(Color(0xFFF16689), c + Offset(6f, -15f), 0.9f)
 }
 
 /** Choti Diwali: a phuljhadi, sparking. */

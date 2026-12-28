@@ -50,6 +50,25 @@ class FestivalsTest {
     }
 
     @Test
+    fun newYearThemeStartsInDecemberAndGreetsOnJanuaryFirst() {
+        for (year in listOf(2027, 2028)) {
+            val day = LocalDate.of(year, 1, 1)
+            assertNull(Festivals.on(day.minusDays(3)))
+            for ((date, line) in listOf(
+                day.minusDays(2) to "New Year's Day in 2 days",
+                day.minusDays(1) to "New Year's Day tomorrow",
+                day to "Happy New Year"
+            )) {
+                val festival = Festivals.on(date)
+                assertEquals(day, festival?.start)
+                assertEquals(FestiveMotif.PARTY_POPPER, festival?.motif)
+                assertEquals(line, festival?.line(date))
+            }
+            assertNull(Festivals.on(day.plusDays(1)))
+        }
+    }
+
+    @Test
     fun nothingAfterTheLastDateAndTheListIsInOrder() {
         assertEquals("Christmas", on("2027-12-25"))
         assertNull(on("2027-12-26"))
@@ -60,8 +79,10 @@ class FestivalsTest {
 
     @Test
     fun everyFestivalHasItsOwnProp() {
-        val shared = Festivals.all.groupBy { it.motif }.filterValues { list -> list.map { it.name }.distinct().size > 1 }
-        assertEquals(emptyMap<FestiveMotif, List<Festival>>(), shared)
-        assertEquals(FestiveMotif.entries.toSet(), Festivals.all.map { it.motif }.toSet())
+        val motifsByFestival = Festivals.all.groupBy({ it.name }, { it.motif }).mapValues { it.value.toSet() }
+        assertTrue(motifsByFestival.values.all { it.size == 1 })
+        val motifs = motifsByFestival.values.flatten()
+        assertEquals(motifs.size, motifs.toSet().size)
+        assertEquals(FestiveMotif.entries.toSet(), motifs.toSet())
     }
 }
