@@ -1,6 +1,10 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.17.2
+- Buyer and supplier pages now include orders and bills with close name spellings or names saved on linked records. Settled items are shown by default.
+- Open Unmatched names in Buyers & Suppliers to review records that cannot be assigned safely.
+
 1.17.1
 - Order, payment advice and Accounts report PDFs are smaller and look exactly the same. An Accounts export with many reports is about a third of its old size.
 
