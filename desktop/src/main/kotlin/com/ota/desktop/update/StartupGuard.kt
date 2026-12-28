@@ -137,13 +137,16 @@ class StartupGuard(
 
 /**
  * Row count and checksum of every real-data table: compares the data before and after an update.
- * Null fields are left out, so a migration that only adds an empty column keeps the checksum.
+ * Null fields are left out, so a migration that only adds an empty column keeps the checksum; so are
+ * the cloud revisions the edit-conflict migration (V11) marks unknown, which are sync bookkeeping.
  */
 object DataSnapshot {
+    private const val ROW = "(jsonb_strip_nulls(to_jsonb(x)) - 'cloud_rev' - 'base_rev')::text"
+
     fun take(db: Db): Map<String, String> = db.read { c ->
         val tables = c.query("select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name") { it.getString(1) }
         tables.associateWith { t ->
-            c.one("select count(*) || ' ' || coalesce(md5(string_agg(jsonb_strip_nulls(to_jsonb(x))::text, E'\\n' order by jsonb_strip_nulls(to_jsonb(x))::text)), '-') from public.\"$t\" x") { it.getString(1) }!!
+            c.one("select count(*) || ' ' || coalesce(md5(string_agg($ROW, E'\\n' order by $ROW)), '-') from public.\"$t\" x") { it.getString(1) }!!
         }
     }
 }
