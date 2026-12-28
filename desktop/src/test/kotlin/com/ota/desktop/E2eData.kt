@@ -82,8 +82,10 @@ fun main(args: Array<String>) {
 }
 
 /** Repeated ids or numbers across the synced tables and, on 1.4.0+ data, the local books. */
-/** (table, column) added by migrations after 1.11.x, all nullable. */
-private val NEWER_COLUMNS = listOf(Triple("bills", "gst_percent", "numeric"), Triple("bills", "discounts", "jsonb"), Triple("bills", "local_remark", "text"))
+/** (table, column, type) added by migrations after 1.11.x: nullable or with a default. */
+private val NEWER_COLUMNS = listOf(Triple("bills", "gst_percent", "numeric"), Triple("bills", "discounts", "jsonb"), Triple("bills", "local_remark", "text")) +
+    listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines").map { Triple(it, "cloud_rev", "bigint not null default 0") } +
+    listOf(Triple("pending_deletions", "base_rev", "bigint not null default -1"), Triple("pending_deletions", "root_tbl", "text"), Triple("pending_deletions", "root_id", "uuid"))
 
 private fun hasColumn(db: Db, table: String, column: String): Boolean = db.read { c ->
     c.one("select count(*) from information_schema.columns where table_schema = 'public' and table_name = ? and column_name = ?", table, column) { it.getInt(1) }!! > 0
