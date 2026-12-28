@@ -52,6 +52,8 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -260,10 +262,10 @@ class CompleteWidgetTodo : ActionCallback {
 }
 
 @Composable
-private fun Frame(verticalPadding: Dp = 6.dp, content: @Composable ColumnScope.() -> Unit) {
+private fun Frame(horizontalPadding: Dp = 10.dp, verticalPadding: Dp = 6.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
         GlanceModifier.fillMaxSize().appWidgetBackground().background(WidgetColors.surface)
-            .cornerRadius(android.R.dimen.system_app_widget_background_radius).padding(horizontal = 10.dp, vertical = verticalPadding),
+            .cornerRadius(android.R.dimen.system_app_widget_background_radius).padding(horizontal = horizontalPadding, vertical = verticalPadding),
         content = content
     )
 }
@@ -284,7 +286,8 @@ private fun TodoWidgetContent(context: Context, items: List<WidgetTodo>?, test: 
         Text(if (items == null) "To-dos unavailable" else "All clear for today", style = mutedStyle, modifier = GlanceModifier.padding(top = 4.dp))
     } else {
         val lockEnabled = AppLock.get(context).enabled
-        LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
+        val listSize = if (LocalSize.current.height < 120.dp) GlanceModifier.height(46.dp) else GlanceModifier.defaultWeight()
+        LazyColumn(listSize.fillMaxWidth()) {
             items(items, itemId = WidgetTodo::id) { todo ->
                 val edit = TodoWidgetLink(TodoWidgetAction.EDIT, test, todo.id).route()
                 val done = TodoWidgetLink(TodoWidgetAction.DONE, test, todo.id).route()
@@ -310,17 +313,17 @@ private fun TodoWidgetContent(context: Context, items: List<WidgetTodo>?, test: 
     }
 }
 
-private data class Shortcut(val icon: Int, val label: String, val route: String)
+private data class Shortcut(val icon: Int, val label: String, val route: String, val shortLabel: String = label)
 
 private val shortcuts = listOf(
-    Shortcut(R.drawable.ic_w_order, "New order", HomeWidget.OPEN_NEW_ORDER),
+    Shortcut(R.drawable.ic_w_order, "New order", HomeWidget.OPEN_NEW_ORDER, "Order"),
     Shortcut(R.drawable.ic_w_bill, "Add bill", HomeWidget.OPEN_ADD_BILL),
     Shortcut(R.drawable.ic_w_scan, "Scan bill", HomeWidget.OPEN_SCAN_BILL),
-    Shortcut(R.drawable.ic_w_advice, "New advice", HomeWidget.OPEN_NEW_ADVICE)
+    Shortcut(R.drawable.ic_w_advice, "New advice", HomeWidget.OPEN_NEW_ADVICE, "Advice")
 )
 
 @Composable
-private fun QuickActionsContent(context: Context) = Frame {
+private fun QuickActionsContent(context: Context) = Frame(horizontalPadding = 5.dp) {
     val size = LocalSize.current
     val wide = size.width >= 285.dp || size.height < 90.dp
     val rows = shortcuts.chunked(if (wide) 4 else 2)
@@ -331,14 +334,15 @@ private fun QuickActionsContent(context: Context) = Frame {
                 if (col > 0) Spacer(GlanceModifier.width(4.dp))
                 Column(
                     GlanceModifier.defaultWeight().fillMaxHeight().cornerRadius(12.dp).background(WidgetColors.tile)
-                        .clickable(open(context, shortcut.route)).padding(horizontal = 2.dp),
+                        .clickable(open(context, shortcut.route)).semantics { contentDescription = shortcut.label },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(ImageProvider(shortcut.icon), null, GlanceModifier.size(if (size.height < 60.dp) 16.dp else 19.dp),
                         colorFilter = ColorFilter.tint(WidgetColors.accent))
                     Spacer(GlanceModifier.height(2.dp))
-                    Text(shortcut.label, style = bodyStyle.copy(textAlign = TextAlign.Center), maxLines = 2)
+                    Text(if (size.width < 155.dp) shortcut.shortLabel else shortcut.label,
+                        style = bodyStyle.copy(textAlign = TextAlign.Center), maxLines = 2)
                 }
             }
         }
