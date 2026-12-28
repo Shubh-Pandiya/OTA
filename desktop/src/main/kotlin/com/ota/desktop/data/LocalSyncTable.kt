@@ -1,6 +1,8 @@
 package com.ota.desktop.data
 
 import com.example.otaapplication.data.BillDiscount
+import com.example.otaapplication.cloud.EditRecords
+import com.example.otaapplication.cloud.LocalRow
 import com.example.otaapplication.cloud.OrderTable
 import com.example.otaapplication.data.AdviceLineValue
 import com.example.otaapplication.data.AdviceValue
@@ -49,8 +51,17 @@ class LocalSyncTable<T>(
     private val pushable: String = "true"
 ) {
     fun pending(db: Db, limit: Int): List<PendingRow<T>> = db.read { c ->
-        c.query("select id, $readColumns, deleted, client_updated_at from $local where sync_pending and ($pushable) order by client_updated_at, id limit $limit") {
-            PendingRow(it.id(), read(it), it.getBoolean("deleted"), it.getLong("client_updated_at"))
+        c.query("select id, $readColumns, deleted, client_updated_at, cloud_rev from $local where sync_pending and ($pushable) order by client_updated_at, id limit $limit") {
+            PendingRow(it.id(), read(it), it.getBoolean("deleted"), it.getLong("client_updated_at"), it.getLong("cloud_rev"))
+        }
+    }
+
+    /** Live rows where [column] = [value], as cloud JSON with their sync state (for [com.example.otaapplication.cloud.EditGuard]). */
+    fun localRows(c: Connection, column: String, value: String): List<LocalRow> {
+        require(column in setOf("id", "order_id", "bill_id", "advice_id")) { column }
+        return c.query("select id, $readColumns, client_updated_at, cloud_rev, sync_pending from $local where $column = ?::uuid and not deleted", value) {
+            val id = it.id()
+            LocalRow(cloud.name, id, EditRecords.toJson(cloud, id, read(it)), it.getLong("client_updated_at"), it.getLong("cloud_rev"), it.getBoolean("sync_pending"))
         }
     }
 
@@ -85,9 +96,17 @@ class LocalSyncTable<T>(
         }
     }
 
-    /** Queues these rows for upload again as they are (their edit time stays, so nothing newer is overwritten). */
+    /**
+     * Queues these rows for upload again as they are (their edit time stays, so nothing newer is
+     * overwritten): unedited rows go the old way (cloud_rev -1), never as a conflicting edit.
+     */
     fun markPending(db: Db, ids: Collection<String>) = db.tx { c ->
-        ids.chunked(500).forEach { chunk -> c.update("update $local set sync_pending = true where id = any(?) and not deleted", com.ota.desktop.db.uuidArray(chunk)) }
+        ids.chunked(500).forEach { chunk ->
+            c.update(
+                "update $local set cloud_rev = case when sync_pending then cloud_rev else -1 end, sync_pending = true where id = any(?) and not deleted",
+                com.ota.desktop.db.uuidArray(chunk)
+            )
+        }
     }
 
     // ------------------------------------------------------------------ archiving
@@ -197,6 +216,8 @@ class LocalSyncTable<T>(
 
         /** Push order: parents before the rows that point at them. */
         val ALL: List<LocalSyncTable<*>> = listOf(ORDERS, BILLS, LINKS, ADVICES, ADVICE_LINES)
+
+        fun of(cloudTable: String): LocalSyncTable<*> = ALL.first { it.cloud.name == cloudTable }
     }
 }
 

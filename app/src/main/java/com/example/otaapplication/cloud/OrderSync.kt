@@ -53,7 +53,9 @@ class OrderSync(
     private val numberAdvice: (adviceId: String, adviceNo: String) -> Boolean = { id, no -> payments?.assignNumber(id, no) == true },
     private val adviceRenumbered: (adviceId: String) -> Unit = {},
     private val pageSize: Int = DeltaPull.PAGE_SIZE,
-    private val pushBatch: Int = 200
+    private val pushBatch: Int = 200,
+    /** Edit conflict rules; null = last write wins only (as before revisions). */
+    private val guard: EditGuard? = null
 ) {
     private val pulledTables: List<OrderTable<*>> =
         listOf(OrderTable.ORDERS, OrderTable.BILLS, OrderTable.LINKS) + if (payments != null) listOf(OrderTable.ADVICES, OrderTable.ADVICE_LINES) else emptyList()
@@ -77,6 +79,8 @@ class OrderSync(
             changed += pull(OrderTable.ADVICES, ahead) { withContext(Dispatchers.IO) { payments.applyRemoteAdvices(it) } }
             changed += pull(OrderTable.ADVICE_LINES, ahead) { withContext(Dispatchers.IO) { payments.applyRemoteLines(it) } }
         }
+        // Conflicts found by the pull are stored before anything is uploaded, so none of it is sent.
+        guard?.recordFound()
 
         val notices = ArrayList<String>()
         numberPendingOrders(notices)
@@ -88,6 +92,7 @@ class OrderSync(
             pushed += pushNumbered(OrderTable.ADVICES, notices, { payments.pendingAdvices(pushBatch) }) { row -> resolveAdviceDuplicate(payments, row) }
             pushed += push(OrderTable.ADVICE_LINES) { payments.pendingLines(pushBatch) }
         }
+        guard?.recordFound()
         return OrderSyncResult(changed, pushed, notices)
     }
 
@@ -100,7 +105,12 @@ class OrderSync(
             fetch = { after, afterId -> ahead?.fetch(table.name, after, afterId, read) ?: read(after, afterId) },
             updatedAt = { it.serverUpdatedAt },
             id = { it.id },
-            apply = apply,
+            apply = { rows ->
+                if (guard == null) apply(rows) else {
+                    val pass = withContext(Dispatchers.IO) { guard.screenPulled(table, rows) }
+                    apply(pass).also { withContext(Dispatchers.IO) { guard.pulledApplied(table, pass) } }
+                }
+            },
             save = { cursors.set(table.name, it) }
         )
     }
@@ -115,9 +125,9 @@ class OrderSync(
             // Stop when nothing is pending, or the same rows are still pending (nothing would change).
             if (batch.isEmpty() || keys == previous) break
             previous = keys
-            api.push(table, batch)
-            withContext(Dispatchers.IO) { orders.index.markSynced(table.name, batch.map { it.id to it.updatedAt }) }
-            sent += batch.size
+            val done = send(table, batch)
+            withContext(Dispatchers.IO) { orders.index.markSynced(table.name, done.map { it.id to it.updatedAt }) }
+            sent += done.size
         }
         return sent
     }
@@ -193,18 +203,18 @@ class OrderSync(
             if (batch.isEmpty()) break
             progress = false
             try {
-                api.push(table, batch)
-                markSynced(table, batch)
-                sent += batch.size
-                progress = true
+                val done = send(table, batch)
+                markSynced(table, done)
+                sent += done.size
+                progress = done.isNotEmpty()
             } catch (e: CloudException) {
                 if (!e.duplicateKey) throw e
                 for (row in batch) {
                     try {
-                        api.push(table, listOf(row))
-                        markSynced(table, listOf(row))
-                        sent++
-                        progress = true
+                        val done = send(table, listOf(row))
+                        markSynced(table, done)
+                        sent += done.size
+                        if (done.isNotEmpty()) progress = true
                     } catch (e: CloudException) {
                         if (!e.duplicateKey) throw e
                         val (notice, renumbered) = resolve(row)
@@ -216,6 +226,10 @@ class OrderSync(
         }
         return sent
     }
+
+    /** Uploads rows; returns those the cloud now has (with [guard], rows in conflict stay pending). */
+    private suspend fun <T> send(table: OrderTable<T>, rows: List<PendingRow<T>>): List<PendingRow<T>> =
+        if (guard == null) rows.also { api.push(table, it) } else guard.push(table, rows)
 
     private suspend fun <T> markSynced(table: OrderTable<T>, rows: List<PendingRow<T>>) =
         withContext(Dispatchers.IO) { orders.index.markSynced(table.name, rows.map { it.id to it.updatedAt }) }
@@ -243,7 +257,7 @@ class OrderSync(
         val content = orders.contentOf(refs.filterNot { it.deleted }.map { it.id })
         return refs.mapNotNull { ref ->
             val data = if (ref.deleted) OrderFormData(date = ref.date, offerNo = ref.offerNo, items = emptyList()) else content[ref.id]
-            data?.let { PendingRow(ref.id, it, ref.deleted, ref.updatedAt) }
+            data?.let { PendingRow(ref.id, it, ref.deleted, ref.updatedAt, ref.baseRev) }
         }
     }
 

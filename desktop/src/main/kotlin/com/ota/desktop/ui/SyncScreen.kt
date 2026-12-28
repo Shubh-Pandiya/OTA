@@ -91,6 +91,12 @@ fun SyncScreen() {
             Spacer(Modifier.height(10.dp))
         }
         status.error?.let { Banner("Last sync failed: $it", Brand.Red); Spacer(Modifier.height(10.dp)) }
+        var showConflicts by remember { mutableStateOf(false) }
+        if (showConflicts) ConflictsDialog { showConflicts = false }
+        if (status.conflicts > 0) {
+            ConflictsBanner(status.conflicts, { showConflicts = true })
+            Spacer(Modifier.height(10.dp))
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Kpi("Last sync", ago(status.lastSyncAt), if (status.running) "Running now" else "Automatic every few minutes", Brand.Saffron, Modifier.weight(1f))

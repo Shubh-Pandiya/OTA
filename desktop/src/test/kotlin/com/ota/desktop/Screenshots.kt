@@ -9,6 +9,9 @@ import com.ota.desktop.ui.ExportPreset
 import com.ota.desktop.accounts.PartyKind
 import com.ota.desktop.accounts.ReportKind
 import com.ota.desktop.ui.AccTab
+import com.ota.desktop.ui.ConflictsDialog
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 import com.ota.desktop.ui.LockScreen
 import java.time.LocalDate
 import androidx.compose.runtime.Composable
@@ -185,6 +188,43 @@ fun main(args: Array<String>) {
     }
     shot("09-sync-cloud", at(Section.SYNC))
     shot("10-export", at(Section.EXPORT))
+
+    // Edit conflicts: an order changed here and on a phone, and an advice edited here but deleted on the phone.
+    run {
+        val now = System.currentTimeMillis()
+        val ordersTable = com.example.otaapplication.cloud.OrderTable.ORDERS
+        fun orderJson(d: com.example.otaapplication.OrderFormData) = com.example.otaapplication.cloud.EditRecords.toJson(ordersTable, order.id, d)
+        val first = order.data.items.first()
+        val mine = order.data.copy(remarks = "Deliver by Friday", items = listOf(first.copy(rate = "135")) + order.data.items.drop(1))
+        val theirs = order.data.copy(remarks = "Hold until payment", transportTo = "VRL Logistics")
+        app.engine.records.saveConflict(com.example.otaapplication.cloud.EditConflict(
+            "orders", order.id,
+            mine = listOf(com.example.otaapplication.cloud.RecordRow("orders", order.id, orderJson(mine), 41, null, now - 25 * 60_000, true)),
+            theirs = listOf(com.example.otaapplication.cloud.RecordRow("orders", order.id, orderJson(theirs), 44, "u", now - 9 * 60_000)),
+            theirsBy = "Varun", detectedAt = now - 2 * 60_000
+        ))
+        val a = demo.payments.advice(advice.id)!!
+        val adviceJson = org.json.JSONObject().put("id", a.id).put("advice_no", a.adviceNo).put("pay_date", a.payDate.toString())
+            .put("buyer", a.buyer).put("supplier", a.supplier).put("mode", a.mode.name).put("reference", "UTR 4410 2291")
+            .put("balance", org.json.JSONObject.NULL).put("balance_side", org.json.JSONObject.NULL).put("remarks", "Paid in full")
+        app.engine.records.saveConflict(com.example.otaapplication.cloud.EditConflict(
+            "payment_advices", a.id,
+            mine = listOf(com.example.otaapplication.cloud.RecordRow("payment_advices", a.id, adviceJson, 17, null, now - 40 * 60_000, true)),
+            theirs = listOf(com.example.otaapplication.cloud.RecordRow("payment_advices", a.id, null, 19, "u", now - 30 * 60_000)),
+            theirsBy = "You, on another device", detectedAt = now - 60_000
+        ))
+        app.engine.refreshPending()
+        shot("45-conflicts-home", at(Section.HOME))
+        shot("46-conflicts-dialog", height = 1200) { AppShell(app, at(Section.HOME)); ConflictsDialog {} }
+        shot("47-conflicts-sync", at(Section.SYNC))
+        shot("48-conflicts-choices", height = 2100) {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background).padding(28.dp)) {
+                com.example.otaapplication.ui.ConflictList(app.engine.conflicts(), "this laptop", { _, _ -> "" })
+            }
+        }
+        app.db.tx { c -> c.createStatement().use { it.execute("delete from sync_conflicts") } }
+        app.engine.refreshPending()
+    }
 
     fun acc(tab: AccTab, accountId: String? = null, report: ReportKind? = null, voucherId: String? = null) =
         at(Section.ACCOUNTS, Target.Accounts(tab, accountId, report, voucherId))

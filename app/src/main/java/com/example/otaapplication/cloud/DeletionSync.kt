@@ -25,12 +25,15 @@ class DeletionSync(
     private val apply: (List<Deletion>) -> Map<String, Int>,
     private val resetTable: (table: String) -> Unit,
     private val pageSize: Int = DeltaPull.PAGE_SIZE,
-    private val pushBatch: Int = 200
+    private val pushBatch: Int = 200,
+    /** Edit conflict rules: a delete of something edited elsewhere (or here) is set aside, not applied. */
+    private val guard: EditGuard? = null
 ) {
     suspend fun syncAll(): DeletionSyncResult = try {
         var pulled = 0
         val removed = pull { pulled += it }
-        DeletionSyncResult(removed, push(), pulled)
+        guard?.recordFound()
+        DeletionSyncResult(removed, push(), pulled).also { guard?.recordFound() }
     } catch (e: CloudException) {
         // The cloud doesn't have hard deletes yet: deletes stay queued until it does.
         if (!e.missingInCloud) throw e
@@ -48,7 +51,7 @@ class DeletionSync(
             id = { it.id },
             apply = { page ->
                 counted(page.size)
-                withContext(Dispatchers.IO) { apply(page) }.forEach { (table, n) -> if (n > 0) removed.merge(table, n, Int::plus) }
+                withContext(Dispatchers.IO) { apply(guard?.screenDeletions(page) ?: page) }.forEach { (table, n) -> if (n > 0) removed.merge(table, n, Int::plus) }
                 0
             },
             save = { cursors.set(CURSOR, it) }
@@ -65,12 +68,12 @@ class DeletionSync(
             val keys = batch.mapTo(HashSet()) { it.id to it.at }
             if (batch.isEmpty() || keys == previous) break
             previous = keys
-            val kept = api.deleteRows(batch)
+            val (done, kept) = if (guard != null) guard.pushDeletions(batch) else batch to api.deleteRows(batch)
             withContext(Dispatchers.IO) {
-                markSent(batch)
-                batch.filter { it.id in kept }.mapTo(HashSet()) { it.table }.forEach(resetTable)
+                markSent(done)
+                done.filter { it.id in kept }.mapTo(HashSet()) { it.table }.forEach(resetTable)
             }
-            sent += batch.size - batch.count { it.id in kept }
+            sent += done.size - done.count { it.id in kept }
         }
         return sent
     }

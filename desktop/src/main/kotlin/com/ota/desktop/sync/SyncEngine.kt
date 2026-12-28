@@ -44,6 +44,9 @@ import kotlinx.coroutines.sync.withLock
 import com.example.otaapplication.cloud.PostgrestScanProfileApi
 import com.example.otaapplication.cloud.ScanProfileSync
 import com.ota.desktop.data.ScanProfileCopy
+import com.ota.desktop.data.LocalRecords
+import com.example.otaapplication.cloud.EditConflict
+import com.example.otaapplication.cloud.EditGuard
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,7 +64,9 @@ data class SyncStatus(
     val notices: List<String> = emptyList(),
     val pending: Int = 0,
     val lastMaintenanceAt: Long? = null,
-    val lastPurge: String? = null
+    val lastPurge: String? = null,
+    /** Records edited here and elsewhere, set aside until someone picks a version. */
+    val conflicts: Int = 0
 )
 
 /**
@@ -95,6 +100,10 @@ class SyncEngine(
         { kv["cursor.${ScanProfileSync.TABLE}"] }, { kv["cursor.${ScanProfileSync.TABLE}"] = it },
         pageSize, client::serverTime
     )
+    /** Edit conflicts: this laptop's records and the rules every round applies (see [EditGuard]). */
+    val records = LocalRecords(db, orders, payments)
+    private val guard = EditGuard(orderApi, records, myUserId = { auth.session.value?.userId }, clock = clock)
+
     private val _status = MutableStateFlow(
         SyncStatus(
             lastSyncAt = kv.long(KEY_LAST_SYNC), lastMaintenanceAt = kv.long(KEY_LAST_MAINTENANCE), lastPurge = kv[KEY_LAST_PURGE],
@@ -145,7 +154,7 @@ class SyncEngine(
     private fun splitTestTables() {
         db.tx { c ->
             if (c.query("select 1 from ${Db.TEST}.kv where key = '$KEY_TEST_SPLIT'") { true }.isNotEmpty()) return@tx
-            for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions")) {
+            for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "sync_conflicts")) {
                 c.update("delete from ${Db.TEST}.$t")
             }
             c.update("delete from ${Db.TEST}.kv where key like 'cursor.%' or key like 'counter.%' or key = 'sync.last'")
@@ -175,7 +184,7 @@ class SyncEngine(
         withContext(Dispatchers.IO) {
             db.tx { c ->
                 // Schema-qualified: whatever happens to the pool, this only ever touches the test data set.
-                for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "scan_profiles", "acc_vouchers", "acc_audit")) {
+                for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "sync_conflicts", "scan_profiles", "acc_vouchers", "acc_audit")) {
                     c.update("delete from ${Db.TEST}.$t")
                 }
                 c.update("delete from ${Db.TEST}.kv where key like 'cursor.%' or key like 'counter.%' or key = 'sync.last'")
@@ -219,7 +228,31 @@ class SyncEngine(
     fun clearStaff() = kv.remove(KEY_STAFF_CODE, KEY_STAFF_NAME, KEY_STAFF_ADMIN, KEY_STAFF_USER, KEY_STAFF_CHECKED)
 
     fun refreshPending() {
-        _status.update { it.copy(pending = pendingCount()) }
+        _status.update { it.copy(pending = pendingCount(), conflicts = records.count()) }
+    }
+
+    /** Records set aside as edit conflicts, oldest first. */
+    fun conflicts(): List<EditConflict> = guard.conflicts()
+
+    /**
+     * Applies the user's choice for a conflict (reads the record from the cloud again first) and
+     * returns a message; the chosen version uploads with the next round.
+     */
+    suspend fun resolveConflict(id: String, choice: EditGuard.Choice): String {
+        if (auth.session.value == null) throw CloudException("Sign in to resolve conflicts")
+        val message = mutex.withLock { withContext(Dispatchers.IO) { guard.resolve(id, choice) } }
+        refreshPending()
+        return message
+    }
+
+    /**
+     * Once per data set after updating to edit conflicts: reads the order tables again so every row
+     * learns its cloud revision (until then, edits of older rows sync by edit time as before).
+     */
+    private fun learnRevisions() {
+        if (kv[KEY_REVISIONS] != null) return
+        for (t in LocalSyncTable.ALL) kv.remove("cursor.${t.cloud.name}")
+        kv[KEY_REVISIONS] = "1"
     }
 
     private fun pendingCount() = catalog.pendingCount() + orders.pendingCount() + db.read { c -> Deletions.pendingCount(c) }
@@ -242,6 +275,10 @@ class SyncEngine(
             } catch (e: CloudException) {
                 if (e.authFailed) throw e
                 cachedStaff()
+            }
+            withContext(Dispatchers.IO) {
+                guard.begin()
+                learnRevisions()
             }
             syncDeletions()
             coroutineScope {
@@ -289,7 +326,7 @@ class SyncEngine(
             it.copy(
                 running = false, error = error, storageFull = full || ((usage ?: it.usage)?.let { u -> u.percent >= 100.0 } ?: false),
                 usage = usage ?: it.usage, lastSyncAt = if (error == null) now else it.lastSyncAt,
-                notices = (notices + it.notices).take(20), pending = pendingCount(),
+                notices = (notices + it.notices).take(20), pending = pendingCount(), conflicts = records.count(),
                 lastMaintenanceAt = kv.long(KEY_LAST_MAINTENANCE), lastPurge = kv[KEY_LAST_PURGE]
             )
         }
@@ -310,8 +347,9 @@ class SyncEngine(
     private suspend fun syncDeletions() {
         try {
             pullPages(DELETIONS_CURSOR, { after, afterId -> orderApi.pullDeletions(after, afterId, pageSize) }, { it.serverUpdatedAt }, { it.id }) { page ->
-                Deletions.applyPulled(db, page)
+                Deletions.applyPulled(db, guard.screenDeletions(page))
             }
+            guard.recordFound()
             var previous: Set<Pair<String, Long>>? = null
             var batches = 0
             while (batches++ < MAX_PAGES) {
@@ -319,12 +357,13 @@ class SyncEngine(
                 val keys = batch.mapTo(HashSet()) { it.id to it.at }
                 if (batch.isEmpty() || keys == previous) break
                 previous = keys
-                val kept = orderApi.deleteRows(batch)
+                val (done, kept) = guard.pushDeletions(batch)
                 withContext(Dispatchers.IO) {
-                    Deletions.markSent(db, batch)
-                    batch.filter { it.id in kept }.mapTo(HashSet()) { it.table }.forEach { kv.remove("cursor.$it") }
+                    Deletions.markSent(db, done)
+                    done.filter { it.id in kept }.mapTo(HashSet()) { it.table }.forEach { kv.remove("cursor.$it") }
                 }
             }
+            guard.recordFound()
         } catch (e: CloudException) {
             if (!e.missingInCloud) throw e
         }
@@ -354,6 +393,8 @@ class SyncEngine(
 
     private suspend fun syncOrders(notices: MutableList<String>) {
         pullAll()
+        // Conflicts found by the pull are stored before anything is uploaded, so none of it is sent.
+        guard.recordFound()
         numberPendingOrders(notices)
         pushNumbered(LocalSyncTable.ORDERS, notices) { row ->
             resolveDuplicate(row, row.value.offerNo, Numbers.Kind.ORDER, LocalSyncTable.ORDERS) { OrderNumber.parseOrderDate(row.value.date) }
@@ -365,6 +406,7 @@ class SyncEngine(
             resolveDuplicate(row, row.value.adviceNo, Numbers.Kind.ADVICE, LocalSyncTable.ADVICES) { row.value.payDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
         }
         push(LocalSyncTable.ADVICE_LINES)
+        guard.recordFound()
     }
 
     /**
@@ -460,7 +502,8 @@ class SyncEngine(
 
     private suspend fun <T> pullTable(t: LocalSyncTable<T>) =
         pullPages("cursor.${t.cloud.name}", { after, afterId -> orderApi.pull(t.cloud, after, afterId, pageSize) }, { it.serverUpdatedAt }, { it.id }) { page ->
-            t.applyPulled(db, page)
+            val pass = guard.screenPulled(t.cloud, page)
+            t.applyPulled(db, pass).also { guard.pulledApplied(t.cloud, pass) }
         }
 
     private fun <T> readAhead(pulls: PullAhead, t: LocalSyncTable<T>) =
@@ -496,9 +539,9 @@ class SyncEngine(
             val keys = batch.mapTo(HashSet()) { it.id to it.updatedAt }
             if (batch.isEmpty() || keys == previous) break
             previous = keys
-            orderApi.push(t.cloud, batch)
-            withContext(Dispatchers.IO) { t.markPushed(db, batch) }
-            sent += batch.size
+            val done = guard.push(t.cloud, batch)
+            withContext(Dispatchers.IO) { t.markPushed(db, done) }
+            sent += done.size
         }
         return sent
     }
@@ -513,18 +556,18 @@ class SyncEngine(
             if (batch.isEmpty()) break
             progress = false
             try {
-                orderApi.push(t.cloud, batch)
-                withContext(Dispatchers.IO) { t.markPushed(db, batch) }
-                sent += batch.size
-                progress = true
+                val done = guard.push(t.cloud, batch)
+                withContext(Dispatchers.IO) { t.markPushed(db, done) }
+                sent += done.size
+                progress = done.isNotEmpty()
             } catch (e: CloudException) {
                 if (!e.duplicateKey) throw e
                 for (row in batch) {
                     try {
-                        orderApi.push(t.cloud, listOf(row))
-                        withContext(Dispatchers.IO) { t.markPushed(db, listOf(row)) }
-                        sent++
-                        progress = true
+                        val done = guard.push(t.cloud, listOf(row))
+                        withContext(Dispatchers.IO) { t.markPushed(db, done) }
+                        sent += done.size
+                        if (done.isNotEmpty()) progress = true
                     } catch (e: CloudException) {
                         if (!e.duplicateKey) throw e
                         val (notice, renumbered) = resolve(row)
@@ -584,6 +627,7 @@ class SyncEngine(
      */
     private suspend fun maintain(notices: MutableList<String>) {
         pullAll()
+        guard.recordFound()
         var marked = 0
         for (t in LocalSyncTable.ALL) {
             var rounds = 0
@@ -683,5 +727,7 @@ class SyncEngine(
         private const val KEY_LAST_PURGE = "maintenance.summary"
         private const val KEY_USAGE = "cloud.usage"
         private const val KEY_DATA_MODE = "data.mode"
+        /** Per data set: its rows have been read again to learn their cloud revisions. */
+        private const val KEY_REVISIONS = "cursor.edit_revisions_learned"
     }
 }

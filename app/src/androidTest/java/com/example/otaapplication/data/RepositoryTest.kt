@@ -271,6 +271,10 @@ class RepositoryTest {
         ).use { db ->
             db.execSQL("DROP INDEX idx_bills_number")
             db.execSQL("ALTER TABLE bills DROP COLUMN number_key")
+            // Nor the v13 edit-conflict columns.
+            for (t in listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines")) db.execSQL("ALTER TABLE $t DROP COLUMN cloud_rev")
+            for (c in listOf("base_rev", "root_tbl", "root_id")) db.execSQL("ALTER TABLE pending_deletions DROP COLUMN $c")
+            db.execSQL("DROP TABLE sync_conflicts")
             db.execSQL("INSERT INTO bills (id, bill_no, bill_key, amount, supplier, created_at, updated_at) VALUES ('$legacy', '77', '77', 500, 'Raymond', 1, 1)")
             db.version = 11
         }

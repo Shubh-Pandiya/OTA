@@ -473,6 +473,7 @@ class MainActivity : ComponentActivity() {
         val reduceMotion = remember(resumed) {
             android.provider.Settings.Global.getFloat(contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         }
+        var showConflicts by remember { mutableStateOf(false) }
         val homeActions = remember {
             HomeActions(
                 newOrder = { currentScreen = Screen.OrderEntry },
@@ -486,9 +487,11 @@ class MainActivity : ComponentActivity() {
                 openAdvice = { pendingPage = PaymentPage.AdviceView(it); currentScreen = Screen.Advices },
                 sync = { scope.launch { cloud.syncNow() } },
                 insights = { currentScreen = Screen.Insights },
-                weather = { homeWeather.showSettings = true }
+                weather = { homeWeather.showSettings = true },
+                conflicts = { showConflicts = true }
             )
         }
+        if (showConflicts) ConflictsDialog(cloud) { showConflicts = false }
         val imeVisible = WindowInsets.isImeVisible
 
         ModalNavigationDrawer(

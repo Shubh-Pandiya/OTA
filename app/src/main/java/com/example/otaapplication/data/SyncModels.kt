@@ -79,14 +79,29 @@ data class RemoteRow<T>(
     val value: T,
     val deleted: Boolean,
     val clientUpdatedAt: Long,
-    val serverUpdatedAt: String
+    val serverUpdatedAt: String,
+    /** The cloud's revision of this row (ota_edit_revision); -1 when the cloud doesn't send one. */
+    val rev: Long = -1
 )
 
 /**
  * A hard delete: [table] is the cloud table name, [at] the delete time on the deleting device's
  * clock (it beats any edit made before it). [serverUpdatedAt] is the tombstone's pull cursor.
  */
-data class Deletion(val table: String, val id: String, val at: Long, val serverUpdatedAt: String = "")
+data class Deletion(
+    val table: String,
+    val id: String,
+    val at: Long,
+    val serverUpdatedAt: String = "",
+    /**
+     * Queued here: the cloud revision the deleted row had when this device deleted it; -1 = unknown (last write wins).
+     * Pulled: the tombstone's own revision.
+     */
+    val baseRev: Long = -1,
+    /** Queued here: the record the row belonged to ([EditRecords.rootOf]); null = the row itself. */
+    val rootTable: String? = null,
+    val rootId: String? = null
+)
 
 /** Which rows go with a deleted row, so every device removes the same set. */
 object DeleteCascade {
@@ -101,11 +116,15 @@ object DeleteCascade {
     val TABLES = setOf("buyers", "suppliers", "orders", "bills", "order_bills", "payment_advices", "advice_lines")
 }
 
-/** A local row waiting to be pushed, with the edit time it had when read. */
-data class PendingRow<T>(val id: String, val value: T, val deleted: Boolean, val updatedAt: Long)
+/**
+ * A local row waiting to be pushed, with the edit time it had when read. [baseRev] is the cloud
+ * revision the edit was made on (0 = a row the cloud never had, -1 = unknown: sent the old way,
+ * last write wins).
+ */
+data class PendingRow<T>(val id: String, val value: T, val deleted: Boolean, val updatedAt: Long, val baseRev: Long = -1)
 
 /** Index facts about an order waiting to be pushed; the content comes from the history file. */
-data class PendingOrderRef(val id: String, val offerNo: String, val date: String, val updatedAt: Long, val deleted: Boolean)
+data class PendingOrderRef(val id: String, val offerNo: String, val date: String, val updatedAt: Long, val deleted: Boolean, val baseRev: Long = -1)
 
 data class BillValue(
     val billNo: String,

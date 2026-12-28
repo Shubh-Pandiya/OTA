@@ -8,6 +8,7 @@ import com.example.otaapplication.data.AdviceLineValue
 import com.example.otaapplication.data.AdviceValue
 import com.example.otaapplication.data.BillDiscount
 import com.example.otaapplication.data.BillValue
+import com.example.otaapplication.data.DeleteCascade
 import com.example.otaapplication.data.Deletion
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.LinkValue
@@ -44,7 +45,7 @@ class OrderTable<T>(
     companion object {
         val ORDERS = OrderTable<OrderFormData>(
             name = "orders",
-            columns = "id,order_no,order_date,buyer,supplier,items,remarks,delivery_ready,transport_to,cash_payment,less_disc,side,deleted,updated_at,client_updated_at",
+            columns = "id,order_no,order_date,buyer,supplier,items,remarks,delivery_ready,transport_to,cash_payment,less_disc,side,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 // A deleted order keeps only its number and date in the cloud.
                 val d = if (row.deleted) OrderFormData(date = row.value.date, offerNo = row.value.offerNo, items = emptyList()) else row.value
@@ -83,7 +84,7 @@ class OrderTable<T>(
 
         val BILLS = OrderTable<BillValue>(
             name = "bills",
-            columns = "id,bill_no,bill_date,amount,lr_no,cd_percent,cd_amount,items,buyer,supplier,transport,gst_percent,discounts,deleted,updated_at,client_updated_at",
+            columns = "id,bill_no,bill_date,amount,lr_no,cd_percent,cd_amount,items,buyer,supplier,transport,gst_percent,discounts,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 JSONObject()
                     .put("id", row.id)
@@ -123,7 +124,7 @@ class OrderTable<T>(
 
         val LINKS = OrderTable<LinkValue>(
             name = "order_bills",
-            columns = "id,order_id,bill_id,deleted,updated_at,client_updated_at",
+            columns = "id,order_id,bill_id,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 JSONObject()
                     .put("id", row.id)
@@ -138,7 +139,7 @@ class OrderTable<T>(
         /** See supabase/migrations/20261109000000_payment_advice.sql. */
         val ADVICES = OrderTable<AdviceValue>(
             name = "payment_advices",
-            columns = "id,advice_no,pay_date,buyer,supplier,mode,reference,balance,balance_side,remarks,deleted,updated_at,client_updated_at",
+            columns = "id,advice_no,pay_date,buyer,supplier,mode,reference,balance,balance_side,remarks,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 val v = row.value
                 // A deleted advice keeps only its number and date in the cloud.
@@ -174,7 +175,7 @@ class OrderTable<T>(
 
         val ADVICE_LINES = OrderTable<AdviceLineValue>(
             name = "advice_lines",
-            columns = "id,advice_id,bill_id,paid,cd_percent,cd_amount,goods_return,rate_diff,claim,claim_note,deleted,updated_at,client_updated_at",
+            columns = "id,advice_id,bill_id,paid,cd_percent,cd_amount,goods_return,rate_diff,claim,claim_note,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 val a = row.value.amounts
                 JSONObject()
@@ -232,7 +233,8 @@ class OrderTable<T>(
                 value = value,
                 deleted = json.optBoolean("deleted", false),
                 clientUpdatedAt = if (json.isNull("client_updated_at")) SyncTime.toMillis(serverUpdatedAt) else json.getLong("client_updated_at"),
-                serverUpdatedAt = serverUpdatedAt
+                serverUpdatedAt = serverUpdatedAt,
+                rev = if (json.isNull("rev")) -1 else json.optLong("rev", -1)
             )
         }
 
@@ -320,6 +322,23 @@ interface OrderCloudApi {
 
     /** The cloud's clock, no later than when the next call is served; null when unknown. See [DeltaPull]. */
     fun serverTime(): String? = null
+
+    /**
+     * One atomic compare-and-write (ota_apply_record_edit): every row is written only if each still has
+     * the revision it was edited on; otherwise nothing is written and the current cloud rows come back
+     * as conflicts. See supabase/migrations/20261228184334_edit_conflict_revisions.sql.
+     */
+    suspend fun applyRecordEdit(rows: List<RecordEdit>): RecordEditResult = throw UnsupportedOperationException("applyRecordEdit")
+
+    /**
+     * A record as the cloud has it now: the root row and the rows that go with it ([DeleteCascade]),
+     * plus tombstones for the root and [ids] (rows this device has or deleted).
+     */
+    /** Cloud revision and edit time of each live row in [ids] (to learn the revision of a row uploaded the old way). */
+    suspend fun revisions(table: String, ids: Collection<String>): Map<String, Pair<Long, Long>> = emptyMap()
+
+    suspend fun fetchRecord(table: String, id: String, ids: Collection<Pair<String, String>>): List<CloudVersion> =
+        throw UnsupportedOperationException("fetchRecord")
 }
 
 /**
@@ -569,14 +588,48 @@ class PostgrestOrderApi(private val client: PostgrestClient) : OrderCloudApi {
             afterId == null -> "&updated_at=gt.${Http.encode(after)}"
             else -> "&or=" + Http.encode("(updated_at.gt.\"$after\",and(updated_at.eq.\"$after\",id.gt.$afterId))")
         }
-        val array = JSONArray(client.call("GET", "ota_deletions?select=id,tbl,client_updated_at,updated_at&order=updated_at.asc,id.asc&limit=$limit$filter"))
+        val array = JSONArray(client.call("GET", "ota_deletions?select=id,tbl,client_updated_at,updated_at,rev&order=updated_at.asc,id.asc&limit=$limit$filter"))
         return List(array.length()) { i ->
             val json = array.getJSONObject(i)
-            Deletion(json.getString("tbl"), json.getString("id"), json.optLong("client_updated_at"), json.getString("updated_at"))
+            Deletion(json.getString("tbl"), json.getString("id"), json.optLong("client_updated_at"), json.getString("updated_at"), baseRev = json.optLong("rev", -1))
         }
     }
 
     override fun serverTime(): String? = client.serverTime()
+
+    override suspend fun applyRecordEdit(rows: List<RecordEdit>): RecordEditResult {
+        val payload = JSONArray().apply { rows.forEach { put(it.toJson()) } }
+        val json = JSONObject(client.call("POST", "rpc/ota_apply_record_edit", body = JSONObject().put("p_rows", payload).toString()).trim())
+        return RecordEditResult(CloudVersion.list(json.optJSONArray("applied")), CloudVersion.list(json.optJSONArray("conflicts")))
+    }
+
+    override suspend fun revisions(table: String, ids: Collection<String>): Map<String, Pair<Long, Long>> {
+        val out = HashMap<String, Pair<Long, Long>>()
+        for (chunk in ids.distinct().chunked(100)) {
+            val array = JSONArray(client.call("GET", "$table?select=id,rev,client_updated_at&id=in.(${chunk.joinToString(",")})"))
+            for (i in 0 until array.length()) array.getJSONObject(i).let {
+                if (it.has("rev")) out[it.getString("id")] = it.getLong("rev") to it.optLong("client_updated_at")
+            }
+        }
+        return out
+    }
+
+    override suspend fun fetchRecord(table: String, id: String, ids: Collection<Pair<String, String>>): List<CloudVersion> {
+        val out = ArrayList<CloudVersion>()
+        val root = JSONArray(client.call("GET", "$table?select=*&id=eq.${Http.encode(id)}"))
+        for (i in 0 until root.length()) out += CloudVersion(table, id, root.getJSONObject(i), null)
+        for ((child, column) in DeleteCascade.children(table)) {
+            val array = JSONArray(client.call("GET", "$child?select=*&$column=eq.${Http.encode(id)}&order=id.asc"))
+            for (i in 0 until array.length()) array.getJSONObject(i).let { out += CloudVersion(child, it.getString("id"), it, null) }
+        }
+        val live = out.mapTo(HashSet()) { it.id }
+        val wanted = (ids.map { it.second } + id).filter { it !in live }.distinct()
+        for (chunk in wanted.chunked(100)) {
+            val array = JSONArray(client.call("GET", "ota_deletions?select=*&id=in.(${chunk.joinToString(",")})"))
+            for (i in 0 until array.length()) array.getJSONObject(i).let { out += CloudVersion(it.getString("tbl"), it.getString("id"), null, it) }
+        }
+        return out
+    }
 
     private companion object {
         const val ORDER_LIMIT_CODE = "ORDER_LIMIT_REACHED"

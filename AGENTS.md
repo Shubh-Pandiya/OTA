@@ -16,6 +16,7 @@
 | Area | Phone | Desktop |
 | --- | --- | --- |
 | Sync | `cloud/CloudSync.kt`, `cloud/OrderSync.kt`, `cloud/CatalogSync.kt`, `cloud/DeletionSync.kt` | `sync/SyncEngine.kt`, `data/LocalSyncTable.kt`, `data/Deletions.kt` |
+| Edit conflicts | shared `cloud/EditConflicts.kt` (rules, `EditGuard`), `ui/ConflictCards.kt`; `data/LocalRecords.kt`, `ConflictsScreen.kt` | `data/LocalRecords.kt`, `ui/ConflictsUi.kt` |
 | Bills | `BillUi.kt`, `data/OrderRepository.kt`, `data/BillSql.kt` | `ui/BillsScreen.kt`, `data/OrderStore.kt` |
 | Advices | `PaymentAdviceScreen.kt`, `data/PaymentRepository.kt` | `ui/AdvicesScreen.kt`, `data/PaymentStore.kt` |
 | Parties | shared `data/PartyMatch.kt`, `data/PartyBook.kt`; `PartyDetailScreen.kt` | shared rules; `ui/PartyDetail.kt` |

@@ -29,4 +29,13 @@ object TestDb {
         Migrations.run(db)
         return db
     }
+
+    /** A second empty database on the same server: another laptop's data, for sync tests between two devices. */
+    fun other(name: String = "ota_device_b"): Db {
+        server.connect().use { c -> c.createStatement().use { it.execute("drop database if exists $name with (force)"); it.execute("create database $name") } }
+        val url = server.connect().use { it.metaData.url }.let { u -> u.substringBefore('?').substringBeforeLast('/') + "/$name?user=postgres" }
+        val db = Db({ java.sql.DriverManager.getConnection(url) }).also { synchronized(opened) { opened += it } }
+        Migrations.run(db)
+        return db
+    }
 }

@@ -461,7 +461,7 @@ class SyncEngineTest {
 
     /** A second device (another laptop) on the same cloud. */
     private inner class Device {
-        val db = TestDb.fresh()
+        val db = TestDb.other()
         val kv = Kv(db)
         val auth = SupabaseAuth(config, SessionStore(kv)).also { runBlocking { it.signIn("varun@ota.com", "x") } }
         val catalog = CatalogStore(db)
@@ -482,7 +482,7 @@ class SyncEngineTest {
         assertNotNull(other.orders.get(doomed.id))
         assertNotNull(other.orders.bill(bill.id))
 
-        // The other laptop edits the order offline, before this laptop deletes it: the later delete wins.
+        // The other laptop edits the order offline, before this laptop deletes it: it is asked which to keep.
         other.orders.update(doomed.id, order(buyer = "Edited offline"))
         Thread.sleep(5)
         orders.delete(doomed.id)
@@ -490,7 +490,7 @@ class SyncEngineTest {
         assertNull(orders.bill(bill.id), "a bill left with no order and no parties goes with it")
         assertEquals(0, count("select count(*) from order_bills"))
         engine.refreshPending()
-        assertEquals(3, engine.status.value.pending, "order, its bill and the buyer (the cloud removes the link with them)")
+        assertEquals(4, engine.status.value.pending, "order, its bill link, its bill and the buyer")
         assertNull(engine.sync().error)
         assertEquals(0, engine.status.value.pending)
         // Gone from the cloud, with only a small tombstone each.
@@ -500,7 +500,11 @@ class SyncEngineTest {
         assertTrue(cloud.table("order_bills").isEmpty())
         assertEquals(setOf(doomed.id, bill.id, buyer.id, SyncIds.link(doomed.id, bill.id)), cloud.table("ota_deletions").keys)
 
-        // The other laptop's next sync removes them there too, and its stale edit is not uploaded.
+        // The other laptop's next sync asks before dropping its edit; nothing is uploaded meanwhile.
+        assertEquals(1, other.engine.sync().conflicts)
+        assertNull(cloud.table("orders")[doomed.id], "no resurrection")
+        assertTrue(other.engine.conflicts().single().theirsDeleted)
+        other.engine.resolveConflict(doomed.id, com.example.otaapplication.cloud.EditGuard.Choice.KEEP_THEIRS)
         assertNull(other.engine.sync().error)
         assertNull(other.orders.get(doomed.id))
         assertNull(other.orders.bill(bill.id))
@@ -553,8 +557,11 @@ class SyncEngineTest {
         orders.delete(o.id)
         val newer = JSONObject(cloud.table("orders")[o.id]!!.toString()).put("buyer", "Edited later").put("client_updated_at", System.currentTimeMillis() + 60_000)
         cloud.put("orders", newer)
+        assertEquals(1, engine.sync().conflicts, "deleted here, edited there: asked first")
+        assertEquals("Edited later", cloud.table("orders")[o.id]!!.getString("buyer"))
+        engine.resolveConflict(o.id, com.example.otaapplication.cloud.EditGuard.Choice.KEEP_THEIRS)
         assertNull(engine.sync().error)
-        assertEquals("Edited later", orders.get(o.id)!!.data.buyer, "the cloud kept the newer edit and this laptop pulled it back")
+        assertEquals("Edited later", orders.get(o.id)!!.data.buyer, "keeping theirs pulls the newer edit back")
         assertTrue(cloud.table("ota_deletions").isEmpty())
     }
 
@@ -616,7 +623,8 @@ class SyncEngineTest {
     fun uploadsGoInBatches() = runBlocking {
         repeat(450) { numbered(order()) }
         assertNull(engineWith(pushBatch = 200).sync().error)
-        assertEquals(3, cloud.requests.count { it.startsWith("POST /rest/v1/orders") })
+        // New rows go through the revision check (ota_apply_record_edit), still in batches.
+        assertEquals(3, cloud.requests.count { it.startsWith("POST /rest/v1/rpc/ota_apply_record_edit") })
         assertEquals(450, cloud.table("orders").size)
     }
 

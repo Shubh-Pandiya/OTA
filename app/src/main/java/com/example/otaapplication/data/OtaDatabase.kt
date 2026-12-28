@@ -1,5 +1,6 @@
 package com.example.otaapplication.data
 
+import com.example.otaapplication.cloud.EditRecords
 import android.content.ContentValues
 import android.content.Context
 import net.zetetic.database.sqlcipher.SQLiteDatabase
@@ -61,6 +62,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         addBillDiscounts(db)
         addBillRemark(db)
         addBillNumberKey(db)
+        addEditRevisions(db)
     }
 
     /** Orders index, bills and their links (as of v4; later versions add columns). */
@@ -152,6 +154,23 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         db.execSQL("ALTER TABLE bills ADD COLUMN number_key TEXT NOT NULL DEFAULT ''")
         db.execSQL("UPDATE bills SET number_key = bill_key, bill_key = id")
         db.execSQL("CREATE INDEX idx_bills_number ON bills(number_key)")
+    }
+
+    /**
+     * v13: edit conflicts ([com.example.otaapplication.cloud.EditGuard]). cloud_rev is the cloud revision
+     * a row was last seen at: 0 for rows made here, -1 for rows from before (unknown until pulled
+     * again, so they sync by edit time meanwhile). Queued deletes remember theirs and their record.
+     * sync_conflicts holds records set aside until the user picks a version (local only).
+     */
+    private fun addEditRevisions(db: SQLiteDatabase) {
+        for (table in EditRecords.TABLES) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN cloud_rev INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE $table SET cloud_rev = -1")
+        }
+        db.execSQL("ALTER TABLE ${LocalDeletions.TABLE} ADD COLUMN base_rev INTEGER NOT NULL DEFAULT -1")
+        db.execSQL("ALTER TABLE ${LocalDeletions.TABLE} ADD COLUMN root_tbl TEXT")
+        db.execSQL("ALTER TABLE ${LocalDeletions.TABLE} ADD COLUMN root_id TEXT")
+        db.execSQL(LocalRecords.CREATE_CONFLICTS)
     }
 
     /** v11: a remark on the whole bill that stays on this phone (never synced or printed). */
@@ -265,6 +284,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         if (oldVersion < 10) addBillDiscounts(db)
         if (oldVersion < 11) addBillRemark(db)
         if (oldVersion < 12) addBillNumberKey(db)
+        if (oldVersion < 13) addEditRevisions(db)
     }
 
     /**
@@ -314,7 +334,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         val db = writableDatabase
         db.beginTransaction()
         try {
-            for (table in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", LocalDeletions.TABLE)) db.delete(table, null, null)
+            for (table in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", LocalDeletions.TABLE, LocalRecords.CONFLICTS)) db.delete(table, null, null)
             for (party in PartyType.entries) db.delete(party.table, null, null)
             db.setTransactionSuccessful()
         } finally {
@@ -325,7 +345,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
 
     companion object {
         const val DB_NAME = "ota_local.db"
-        const val VERSION = 12
+        const val VERSION = 13
         val BANK_COLUMN_NAMES = listOf(
             "bank_account_name", "bank_name", "bank_account_no", "bank_ifsc", "bank_branch", "bank_upi"
         )

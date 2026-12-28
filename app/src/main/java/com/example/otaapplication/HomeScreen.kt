@@ -72,7 +72,9 @@ class HomeActions(
     val sync: () -> Unit,
     val insights: () -> Unit,
     /** Opens the weather place picker. */
-    val weather: () -> Unit
+    val weather: () -> Unit,
+    /** Opens the edit conflicts. */
+    val conflicts: () -> Unit = {}
 )
 
 /** Start screen: today's to-dos, the weather, quick actions and the little that needs attention. The numbers live in Insights. */
@@ -102,6 +104,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (festival != null) item(key = "festival") { FestiveGreeting(festival, today) }
+                    if (cloudStatus.conflicts > 0) item(key = "conflicts") { ConflictsBanner(cloudStatus.conflicts, actions.conflicts) }
                     item(key = "today") { Reveal(0) { TodayCard(refreshKey) } }
                     item(key = "weather") {
                         Reveal(1) {

@@ -239,6 +239,7 @@ private fun Sidebar(app: AppContext, nav: Navigator) {
                     status.running -> Brand.Saffron to "Syncing…"
                     status.storageFull -> Brand.Red to "Cloud storage full"
                     status.error != null -> Brand.Amber to (if (status.error!!.startsWith("Offline")) "Offline" else "Sync problem")
+                    status.conflicts > 0 -> Brand.Amber to com.example.otaapplication.ui.conflictsLabel(status.conflicts)
                     status.pending > 0 -> Brand.Amber to "${status.pending} to upload"
                     else -> Brand.Green to "Synced"
                 }

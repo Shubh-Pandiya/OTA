@@ -20,6 +20,7 @@ import com.example.otaapplication.data.LocalOrders
 import com.example.otaapplication.data.OtaAccounts
 import com.example.otaapplication.data.Deletion
 import com.example.otaapplication.data.LocalDeletions
+import com.example.otaapplication.data.LocalRecords
 import com.example.otaapplication.data.OtaDatabase
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentRepository
@@ -27,6 +28,7 @@ import com.example.otaapplication.data.SyncIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
@@ -62,7 +64,9 @@ data class CloudStatus(
     /** Cloud database use and the GST % from the last successful check. */
     val usage: CloudUsage? = null,
     /** The cloud refused writes because it is out of space; edits stay pending on the phone. */
-    val storageFull: Boolean = false
+    val storageFull: Boolean = false,
+    /** Records edited here and elsewhere, set aside until the user picks a version. */
+    val conflicts: Int = 0
 ) {
     val signedIn: Boolean get() = email != null
 }
@@ -83,6 +87,8 @@ class CloudSync private constructor(private val context: Context) {
     private val orderApi = PostgrestOrderApi(client)
     private val orderCursors = PrefsCursorStore(DataSet.cursorPrefs(context))
     private val numberPrefs = context.getSharedPreferences(OrderNumberAllocator.PREFS, Context.MODE_PRIVATE)
+    private val records = LocalRecords(OtaDatabase.get(context), orders, payments)
+    private val guard = EditGuard(orderApi, records, myUserId = { auth.session.value?.userId })
     private val orderEngine = OrderSync(
         orders, orderApi, orderCursors,
         renumber = OrderNumberAllocator(numberPrefs, orders.history, orders.index)::replacementFor,
@@ -100,7 +106,8 @@ class CloudSync private constructor(private val context: Context) {
         },
         adviceRenumbered = { adviceId ->
             payments.advice(adviceId)?.let { runCatching { AdvicePdf.write(context, it) } }
-        }
+        },
+        guard = guard
     )
     val scanProfiles = ScanProfileStore.get(context)
     private val scanSync = ScanProfileSync(
@@ -116,7 +123,8 @@ class CloudSync private constructor(private val context: Context) {
         resetTable = { table ->
             // The cloud kept a row edited after this phone deleted it: read that table again.
             PartyType.entries.firstOrNull { it.table == table }?.let { cursors.set(it, null) } ?: orderCursors.set(table, null)
-        }
+        },
+        guard = guard
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncLock = Mutex()
@@ -376,6 +384,8 @@ class CloudSync private constructor(private val context: Context) {
                     fullError = e
                     null
                 }
+                withContext(Dispatchers.IO) { guard.begin() }
+                learnRevisions()
                 val deleted = part { deletions.syncAll() }
                 val removed = deleted?.removed.orEmpty()
                 if (PartyType.entries.any { (removed[it.table] ?: 0) > 0 }) {
@@ -440,17 +450,47 @@ class CloudSync private constructor(private val context: Context) {
                 _status.update { it.copy(lastError = friendlyError(e), offline = offline) }
                 if (offline) SyncOutcome.OFFLINE else SyncOutcome.FAILED
             } finally {
-                _status.update { it.copy(syncing = false, pending = pendingCount()) }
+                _status.update { it.copy(syncing = false, pending = pendingCount(), conflicts = records.conflictCount()) }
                 HomeWidget.refresh(context)
             }
         }
+    }
+
+    /**
+     * Once per data set after updating to edit conflicts: reads the order tables again so every row
+     * learns its cloud revision (until then, edits of older rows sync by edit time as before).
+     */
+    private fun learnRevisions() {
+        if (orderCursors.get(KEY_REVISIONS) != null) return
+        ORDER_TABLES.forEach { orderCursors.set(it, null) }
+        orderCursors.set(KEY_REVISIONS, "1")
+    }
+
+    /** Records set aside as edit conflicts, oldest first. */
+    fun conflicts(): List<EditConflict> = guard.conflicts()
+
+    /** Bill number for a line or link in a conflict, for display. */
+    fun billLabel(billId: String): String? = records.billLabel(billId)
+
+    /**
+     * Applies the user's choice for a conflict (needs the cloud: the record is read again first).
+     * Returns a message for the user; the chosen version uploads with the next sync.
+     */
+    suspend fun resolveConflict(id: String, choice: EditGuard.Choice): String {
+        if (!config.isConfigured || auth.session.value == null) throw CloudException("Sign in to resolve conflicts")
+        val message = syncLock.withLock { withContext(Dispatchers.IO) { guard.resolve(id, choice) } }
+        _status.update { it.copy(conflicts = records.conflictCount()) }
+        _orderChanges.update { it + 1 }
+        requestSync()
+        return message
     }
 
     private fun refreshPendingAsync() = scope.launch { refreshPending() }
 
     private fun refreshPending() {
         val pending = pendingCount()
-        _status.update { it.copy(pending = pending) }
+        val conflicts = records.conflictCount()
+        _status.update { it.copy(pending = pending, conflicts = conflicts) }
     }
 
     private fun pendingCount() = repository.pendingCount() + orders.index.pendingCount() + payments.pendingCount() +
@@ -550,6 +590,8 @@ class CloudSync private constructor(private val context: Context) {
         private const val STAFF_RECHECK_MS = 6 * 60 * 60 * 1000L
         /** How often storage use is read when this phone uploaded nothing. */
         private const val USAGE_RECHECK_MS = 10 * 60 * 1000L
+        /** Cursor key: this data set's rows have been read again to learn their revisions. */
+        private const val KEY_REVISIONS = "edit_revisions_learned"
         private val ORDER_TABLES = listOf(
             OrderTable.ORDERS.name, OrderTable.BILLS.name, OrderTable.LINKS.name, OrderTable.ADVICES.name, OrderTable.ADVICE_LINES.name
         )

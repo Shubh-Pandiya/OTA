@@ -121,6 +121,10 @@ class AppContext internal constructor(
 
     private var started = false
 
+    /** Applies a choice for an edit conflict; screens reload and the next round uploads it. */
+    suspend fun resolveConflict(id: String, choice: com.example.otaapplication.cloud.EditGuard.Choice): String =
+        engine.resolveConflict(id, choice).also { changed() }
+
     private fun changed() {
         // Cheap: the catalog index is rebuilt on next use; sync rounds can remove parties outside CatalogStore.
         PartyMatch.catalogChanged()

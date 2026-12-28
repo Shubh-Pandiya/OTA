@@ -450,23 +450,23 @@ class OrderRepository(
     /** Orders waiting to be uploaded; their content is read from the history file by the caller. */
     fun pendingOrders(limit: Int): List<PendingOrderRef> =
         helper.readableDatabase.rawQuery(
-            "SELECT id, offer_no, order_date, updated_at, is_deleted FROM orders WHERE sync_pending = 1 AND $SYNCABLE_ORDER AND offer_no <> '' ORDER BY updated_at, id LIMIT $limit",
+            "SELECT id, offer_no, order_date, updated_at, is_deleted, cloud_rev FROM orders WHERE sync_pending = 1 AND $SYNCABLE_ORDER AND offer_no <> '' ORDER BY updated_at, id LIMIT $limit",
             null
         ).use(::orderRefs)
 
     /** Orders saved offline that are still waiting for their number from the cloud, oldest first. */
     fun unnumberedOrders(): List<PendingOrderRef> =
         helper.readableDatabase.rawQuery(
-            "SELECT id, offer_no, order_date, updated_at, is_deleted FROM orders WHERE sync_pending = 1 AND $SYNCABLE_ORDER AND offer_no = '' ORDER BY day_key, seq, id",
+            "SELECT id, offer_no, order_date, updated_at, is_deleted, cloud_rev FROM orders WHERE sync_pending = 1 AND $SYNCABLE_ORDER AND offer_no = '' ORDER BY day_key, seq, id",
             null
         ).use(::orderRefs)
 
     private fun orderRefs(c: android.database.Cursor): List<PendingOrderRef> =
-        buildList { while (c.moveToNext()) add(PendingOrderRef(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) != 0)) }
+        buildList { while (c.moveToNext()) add(PendingOrderRef(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) != 0, c.getLong(5))) }
 
     fun pendingBills(limit: Int): List<PendingRow<BillValue>> =
         helper.readableDatabase.rawQuery(
-            "SELECT id, bill_no, bill_date, amount, is_deleted, updated_at, lr_no, cd_percent, cd_amount, items, buyer, supplier, transport, gst_percent, discounts FROM bills WHERE sync_pending = 1 ORDER BY updated_at, id LIMIT $limit",
+            "SELECT id, bill_no, bill_date, amount, is_deleted, updated_at, lr_no, cd_percent, cd_amount, items, buyer, supplier, transport, gst_percent, discounts, cloud_rev FROM bills WHERE sync_pending = 1 ORDER BY updated_at, id LIMIT $limit",
             null
         ).use { c ->
             buildList {
@@ -486,7 +486,8 @@ class OrderRepository(
                             discounts = BillDiscount.fromText(c.getStringOrNull(14))
                         ),
                         c.getInt(4) != 0,
-                        c.getLong(5)
+                        c.getLong(5),
+                        c.getLong(15)
                     )
                 )
             }
@@ -496,14 +497,14 @@ class OrderRepository(
     fun pendingLinks(limit: Int): List<PendingRow<LinkValue>> =
         helper.readableDatabase.rawQuery(
             """
-            SELECT ob.id, ob.order_id, ob.bill_id, ob.is_deleted, ob.updated_at
+            SELECT ob.id, ob.order_id, ob.bill_id, ob.is_deleted, ob.updated_at, ob.cloud_rev
             FROM order_bills ob JOIN orders o ON o.id = ob.order_id JOIN bills b ON b.id = ob.bill_id
             WHERE ob.sync_pending = 1 AND o.sync_pending = 0 AND b.sync_pending = 0 AND length(o.id) = 36
             ORDER BY ob.updated_at, ob.id LIMIT $limit
             """.trimIndent(),
             null
         ).use { c ->
-            buildList { while (c.moveToNext()) add(PendingRow(c.getString(0), LinkValue(c.getString(1), c.getString(2)), c.getInt(3) != 0, c.getLong(4))) }
+            buildList { while (c.moveToNext()) add(PendingRow(c.getString(0), LinkValue(c.getString(1), c.getString(2)), c.getInt(3) != 0, c.getLong(4), c.getLong(5))) }
         }
 
     /** Clears the dirty flag of rows that were not edited again while the upload was running. */

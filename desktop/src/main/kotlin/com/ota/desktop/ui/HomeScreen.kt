@@ -101,6 +101,12 @@ fun HomeScreen() {
                 val name = staff?.name?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
                 val gap = Arrangement.spacedBy(14.dp)
 
+                var showConflicts by remember { mutableStateOf(false) }
+                if (showConflicts) ConflictsDialog { showConflicts = false }
+                if (status.conflicts > 0) {
+                    ConflictsBanner(status.conflicts, { showConflicts = true })
+                    Spacer(Modifier.height(14.dp))
+                }
                 Row(horizontalArrangement = gap, modifier = Modifier.height(IntrinsicSize.Min)) {
                     WeatherCard(
                         weather = weather?.weather,

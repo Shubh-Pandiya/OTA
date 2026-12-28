@@ -92,8 +92,9 @@ class PaymentRepository(
                     db.insertOrThrow("advice_lines", null, line)
                 }
                 live -= billId
-                // Re-upload the bill too: the cloud may have purged it since it was last sent.
-                db.execSQL("UPDATE bills SET sync_pending = 1 WHERE id = ?", arrayOf(billId))
+                // Re-upload the bill too: the cloud may have purged it since it was last sent. Unedited, it
+                // goes the old way (cloud_rev -1), which never overwrites a newer cloud copy.
+                db.execSQL("UPDATE bills SET cloud_rev = CASE WHEN sync_pending = 1 THEN cloud_rev ELSE -1 END, sync_pending = 1 WHERE id = ?", arrayOf(billId))
             }
             for (removed in live) {
                 LocalDeletions.delete(db, LINES, SyncIds.adviceLine(id, removed), now, queue = adviceNo.isNotEmpty())
@@ -438,7 +439,7 @@ class PaymentRepository(
     fun pendingAdvices(limit: Int): List<PendingRow<AdviceValue>> =
         helper.readableDatabase.rawQuery(
             """
-            SELECT id, advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, is_deleted, updated_at
+            SELECT id, advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, is_deleted, updated_at, cloud_rev
             FROM payment_advices WHERE sync_pending = 1 AND advice_no <> '' ORDER BY updated_at, id LIMIT $limit
             """.trimIndent(),
             null
@@ -452,7 +453,8 @@ class PaymentRepository(
                         balanceSide = c.stringOrNull(8), remarks = c.getString(9)
                     ),
                     c.getInt(10) != 0,
-                    c.getLong(11)
+                    c.getLong(11),
+                    c.getLong(12)
                 ))
             }
         }
@@ -461,7 +463,7 @@ class PaymentRepository(
     fun pendingLines(limit: Int): List<PendingRow<AdviceLineValue>> =
         helper.readableDatabase.rawQuery(
             """
-            SELECT l.id, l.advice_id, l.bill_id, $LINE_AMOUNTS, l.is_deleted, l.updated_at
+            SELECT l.id, l.advice_id, l.bill_id, $LINE_AMOUNTS, l.is_deleted, l.updated_at, l.cloud_rev
             FROM advice_lines l JOIN payment_advices a ON a.id = l.advice_id JOIN bills b ON b.id = l.bill_id
             WHERE l.sync_pending = 1 AND a.sync_pending = 0 AND b.sync_pending = 0
             ORDER BY l.updated_at, l.id LIMIT $limit
@@ -470,7 +472,7 @@ class PaymentRepository(
         ).use { c ->
             buildList {
                 while (c.moveToNext()) add(PendingRow(
-                    c.getString(0), AdviceLineValue(c.getString(1), c.getString(2), c.lineAmounts(3)), c.getInt(10) != 0, c.getLong(11)
+                    c.getString(0), AdviceLineValue(c.getString(1), c.getString(2), c.lineAmounts(3)), c.getInt(10) != 0, c.getLong(11), c.getLong(12)
                 ))
             }
         }

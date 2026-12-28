@@ -114,8 +114,9 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
                 a.claimNote.trim().takeIf { a.claim != null }.orEmpty(), lineAt
             )
             live -= billId
-            // Re-upload the bill too: the cloud may have purged it since it was last sent.
-            c.update("update bills set sync_pending = true where id = ?::uuid", billId)
+            // Re-upload the bill too: the cloud may have purged it since it was last sent. Unedited, it
+            // goes the old way (cloud_rev -1), which never overwrites a newer cloud copy.
+            c.update("update bills set cloud_rev = case when sync_pending then cloud_rev else -1 end, sync_pending = true where id = ?::uuid", billId)
         }
         val numbered = c.one("select advice_no <> '' from payment_advices where id = ?::uuid", id) { it.getBoolean(1) } ?: false
         for (removed in live) Deletions.delete(c, "advice_lines", SyncIds.adviceLine(id, removed), queue = numbered)

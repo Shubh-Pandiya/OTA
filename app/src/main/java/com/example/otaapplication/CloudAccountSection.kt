@@ -211,6 +211,8 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
     var confirmClear by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     var clearResult by remember { mutableStateOf<String?>(null) }
+    var showConflicts by remember { mutableStateOf(false) }
+    if (showConflicts) ConflictsDialog(cloud) { showConflicts = false }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -266,6 +268,17 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
             Icons.Default.CloudUpload,
             if (status.pending == 0) "All changes uploaded" else "${status.pending} change${if (status.pending == 1) "" else "s"} waiting to upload"
         )
+        if (status.conflicts > 0) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { showConflicts = true }
+            ) {
+                Box(Modifier.weight(1f)) {
+                    StatusLine(Icons.Default.Warning, "${com.example.otaapplication.ui.conflictsLabel(status.conflicts)}: changed here and elsewhere. Nothing was overwritten.", isError = true)
+                }
+                TextButton(onClick = { showConflicts = true }) { Text("Review") }
+            }
+        }
         status.usage?.let { usage ->
             StatusLine(Icons.Default.Storage, "Cloud storage: ${usageText(usage)}", isError = usage.warning)
             StatusLine(
@@ -506,6 +519,7 @@ fun CatalogCloudStatusRow(status: CloudStatus, onClick: () -> Unit, modifier: Mo
         status.storageFull -> Triple(Icons.Default.Warning, "Cloud storage full. ${status.pending} change(s) kept on this phone. Tap for details", true)
         status.lastError != null -> Triple(Icons.Default.ErrorOutline, "Sync failed: ${status.lastError}", true)
         status.usage?.warning == true -> Triple(Icons.Default.Warning, "Cloud storage almost full. Tap for details", true)
+        status.conflicts > 0 -> Triple(Icons.Default.Warning, "${com.example.otaapplication.ui.conflictsLabel(status.conflicts)}. Tap to choose versions", true)
         status.pending > 0 -> Triple(Icons.Default.CloudUpload, "${status.pending} change(s) waiting to upload", false)
         else -> Triple(Icons.Default.CloudDone, lastSyncText(status.lastSyncAt, now), false)
     }

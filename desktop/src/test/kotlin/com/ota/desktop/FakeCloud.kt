@@ -44,6 +44,12 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
     val getBudget = HashMap<String, Int>()
     /** What ota_purge_archived_orders reports as its rule ("open_items" since 20261122000000_keep_open_items.sql). */
     var purgeRule: String? = null
+    /** False = the cloud before 20261228184334_edit_conflict_revisions.sql (no rev, no ota_apply_record_edit). */
+    var revisions = true
+    /** The user every write is stamped with (updated_by); tests switch it to play another device's staff. */
+    var userId = "00000000-0000-0000-0000-000000000003"
+    private var revSeq = 1L
+    private val revised = setOf("orders", "bills", "payment_advices", "order_bills", "advice_lines", "ota_deletions")
     private var last: Instant = Instant.EPOCH
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSxxx").withZone(ZoneOffset.UTC)
 
@@ -82,7 +88,13 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
     fun put(name: String, row: JSONObject, at: Instant? = null) {
         row.put("updated_at", at?.let(fmt::format) ?: now())
         if (!row.has("client_updated_at")) row.put("client_updated_at", System.currentTimeMillis())
+        stamp(name, row)
         table(name)[row.getString("id")] = row
+    }
+
+    /** What the zz_ota_edit_revision trigger does on every insert or update. */
+    private fun stamp(name: String, row: JSONObject) {
+        if (revisions && name in revised) row.put("rev", ++revSeq).put("updated_by", userId)
     }
 
     /** What ota_record_deletion does: unless the row was edited after [at], it goes with its children and a tombstone stays. */
@@ -98,6 +110,7 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
         val old = table("ota_deletions")[id]
         if (old == null || old.optLong("client_updated_at") <= at) {
             table("ota_deletions")[id] = JSONObject().put("id", id).put("tbl", name).put("client_updated_at", at).put("updated_at", now())
+                .also { stamp("ota_deletions", it) }
         }
         return true
     }
@@ -114,6 +127,9 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
         if (method != "GET") failWrites?.let { (status, code) ->
             return status to JSONObject().put("message", "write refused").put("code", code ?: JSONObject.NULL).toString()
         }
+        if (!revisions && name == "rpc/ota_apply_record_edit") {
+            return 404 to JSONObject().put("code", "PGRST202").put("message", "not found").toString()
+        }
         if (!hardDeletes && (name == "ota_deletions" || name == "rpc/ota_delete_rows")) {
             return 404 to JSONObject().put("code", if (name == "ota_deletions") "PGRST205" else "PGRST202").put("message", "not found").toString()
         }
@@ -128,6 +144,7 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
                 }
                 200 to JSONObject().put("deleted", deleted).put("kept", kept).toString()
             }
+            name == "rpc/ota_apply_record_edit" -> applyRecordEdit(JSONObject(body).getJSONArray("p_rows"))
             name == "staff" -> 200 to JSONArray().apply { staff?.let { put(it) } }.toString()
             name == "rpc/ota_cloud_status" -> 200 to usage.toString()
             name == "rpc/ota_allocate_order_no" -> {
@@ -185,7 +202,11 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
             rows = rows.filter { at(it) > t || (at(it) == t && it.getString("id") > id) }
         }
         if (params["order"] == "id.asc") rows = rows.sortedBy { it.getString("id") }
-        params["id"]?.let { f -> val id = f.removePrefix("gt."); rows = rows.filter { it.getString("id") > id } }
+        for ((column, f) in params) when {
+            f.startsWith("gt.") && column == "id" -> { val id = f.removePrefix("gt."); rows = rows.filter { it.getString("id") > id } }
+            f.startsWith("eq.") -> { val v = f.removePrefix("eq."); rows = rows.filter { it.optString(column) == v } }
+            f.startsWith("in.(") -> { val vs = f.removePrefix("in.(").removeSuffix(")").split(',').toSet(); rows = rows.filter { it.optString(column) in vs } }
+        }
         rows = rows.take(minOf(params["limit"]?.toInt() ?: Int.MAX_VALUE, maxRows))
         pulled += name to rows.size
         return 200 to JSONArray(rows).toString()
@@ -211,10 +232,65 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
             val existing = table(name)[r.getString("id")]
             // Last write wins: the server keeps a newer copy if it already has one.
             if (existing != null && existing.optLong("client_updated_at") > r.optLong("client_updated_at")) existing
-            else JSONObject(r.toString()).also { it.put("updated_at", now()); table(name)[it.getString("id")] = it }
+            else JSONObject(r.toString()).also { it.put("updated_at", now()); stamp(name, it); table(name)[it.getString("id")] = it }
         }
         return if (URLDecoder.decode(query, Charsets.UTF_8).contains("on_conflict") && name in setOf("buyers", "suppliers")) 201 to JSONArray(stored).toString()
         else 201 to ""
+    }
+
+    /** ota_apply_record_edit: writes every row only if each still has the revision its editor last saw. */
+    private fun applyRecordEdit(rows: JSONArray): Pair<Int, String> {
+        // Like ota_is_test(): the test login's edits go to its own tables.
+        val prefix = if (lastEmail.equals("testuser1@ota.com", ignoreCase = true)) "test_" else ""
+        val edits = List(rows.length()) { rows.getJSONObject(it) }.map { JSONObject(it.toString()).put("table", prefix + it.getString("table")) }
+        fun version(t: String, id: String) = JSONObject().put("table", t.removePrefix(prefix)).put("id", id)
+            .put("current", table(t)[id] ?: JSONObject.NULL)
+            .put("deletion", table("ota_deletions")[id]?.takeIf { it.optString("tbl") == t } ?: JSONObject.NULL)
+        val listed = edits.map { it.getString("table") to it.getString("id") }.toSet()
+        val conflicts = JSONArray()
+        for (e in edits) {
+            val t = e.getString("table"); val id = e.getString("id")
+            val live = table(t)[id]; val tomb = table("ota_deletions")[id]?.takeIf { it.optString("tbl") == t }
+            if ((live?.optLong("rev") ?: tomb?.optLong("rev") ?: 0L) != e.getLong("base_rev")) conflicts.put(version(t, id))
+            if (e.getString("op") == "delete" || e.optBoolean("check_children")) {
+                for ((child, column) in com.example.otaapplication.data.DeleteCascade.children(t)) {
+                    table(child).values.filter { it.optString(column) == id && (child to it.getString("id")) !in listed }
+                        .forEach { conflicts.put(version(child, it.getString("id"))) }
+                }
+            }
+        }
+        if (conflicts.length() > 0) return 200 to JSONObject().put("conflicts", conflicts).put("applied", JSONArray()).toString()
+        val numberColumn = mapOf("orders" to "order_no", "payment_advices" to "advice_no")
+        for (e in edits) {
+            val column = numberColumn[e.getString("table").removePrefix(prefix)] ?: continue
+            val no = e.optJSONObject("values")?.optString(column) ?: continue
+            if (table(e.getString("table")).values.any { it.getString("id") != e.getString("id") && it.optString(column) == no }) {
+                return 409 to JSONObject().put("code", "23505").put("message", "duplicate key value violates unique constraint").toString()
+            }
+        }
+        val applied = JSONArray()
+        val order = edits.filter { it.getString("op") != "check" }.sortedBy {
+            when { it.getString("op") == "delete" -> 2; it.getString("table").removePrefix(prefix) in setOf("order_bills", "advice_lines") -> 1; else -> 0 }
+        }
+        for (e in order) {
+            val t = e.getString("table"); val id = e.getString("id")
+            val live = table(t)[id]; val tomb = table("ota_deletions")[id]
+            val at = maxOf(e.optJSONObject("values")?.optLong("client_updated_at") ?: 0L, (live?.optLong("client_updated_at") ?: -1) + 1,
+                (tomb?.optLong("client_updated_at") ?: -1) + 1, System.currentTimeMillis())
+            if (e.getString("op") == "delete") {
+                if (live != null || tomb == null) check(recordDeletion(t, id, at))
+            } else {
+                val row = JSONObject((live ?: JSONObject()).toString())
+                val values = e.getJSONObject("values")
+                values.keys().forEach { row.put(it, values.get(it)) }
+                row.put("id", id).put("deleted", false).put("client_updated_at", at).put("updated_at", now())
+                stamp(t, row)
+                table(t)[id] = row
+                table("ota_deletions").remove(id)
+            }
+            applied.put(version(t, id))
+        }
+        return 200 to JSONObject().put("conflicts", JSONArray()).put("applied", applied).toString()
     }
 
     private fun markArchived(args: JSONObject): Pair<Int, String> {
