@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.24
+- If an order, bill or payment advice was changed here and on another device before syncing, nothing is overwritten: Conflicts (N) on Home shows both versions with the changes marked, so you choose which to keep.
+- A record deleted on one device but changed on another is also kept until you choose.
+
 2.0.23
 - Tap Statement on a buyer's page to share a PDF of unpaid bills and ageing totals, for all suppliers or just the selected supplier.
 
