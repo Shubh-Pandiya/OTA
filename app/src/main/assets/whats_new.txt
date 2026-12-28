@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.18
+- Your existing home-screen widget becomes To-dos & reminders. Scroll through today's and overdue tasks, check them off, or tap + to add one.
+- Add Quick actions for orders, bills, scanning, and payment advices, or At a glance for overdue bill and unbilled order counts.
+
 2.0.17
 - New Home themes for Lohri, Republic Day, Easter, Maharashtra Day / Labour Day, and Teachers' Day.
 - The Baisakhi greeting now includes Ambedkar Jayanti, and the Guru Nanak Jayanti greeting includes Children's Day.
