@@ -1,6 +1,9 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.17.3
+- Buyer and supplier pages now have Orders, Bills and Advices tabs
+
 1.17.2
 - Buyer and supplier pages now include orders and bills with close name spellings or names saved on linked records. Settled items are shown by default.
 - Open Unmatched names in Buyers & Suppliers to review records that cannot be assigned safely.
