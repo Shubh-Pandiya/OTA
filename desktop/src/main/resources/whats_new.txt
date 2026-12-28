@@ -1,6 +1,9 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.17.1
+- Order, payment advice and Accounts report PDFs are smaller and look exactly the same. An Accounts export with many reports is about a third of its old size.
+
 1.17.0
 - Buyer pages show how many days the buyer usually takes to pay, and their oldest unpaid bill.
 - Phones can now scan paper bills; scanned bills arrive here like any other bill.
