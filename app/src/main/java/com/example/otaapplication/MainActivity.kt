@@ -376,6 +376,7 @@ class MainActivity : ComponentActivity() {
         var pendingPage by remember { mutableStateOf<PaymentPage?>(null) }
         // Party detail open in Buyers & Suppliers, and an order opened from it (Back returns to the party).
         var catalogParty by remember { mutableStateOf<com.example.otaapplication.data.Party?>(null) }
+        var catalogPartyTab by remember(catalogParty?.id) { mutableStateOf<com.example.otaapplication.data.PartyBook.Tab?>(null) }
         var orderFromParty by remember { mutableStateOf<OrderSummary?>(null) }
         var returnToParty by remember { mutableStateOf(false) }
         LaunchedEffect(currentScreen) {
@@ -631,6 +632,8 @@ class MainActivity : ComponentActivity() {
                             viewing = catalogParty,
                             onViewingChange = { catalogParty = it },
                             remoteOrderChanges = remoteOrderChanges,
+                            partyTab = catalogPartyTab,
+                            onPartyTabChange = { id, tab -> if (catalogParty?.id == id) catalogPartyTab = tab },
                             onOpenOrder = { order ->
                                 orderFromParty = order
                                 returnToParty = true

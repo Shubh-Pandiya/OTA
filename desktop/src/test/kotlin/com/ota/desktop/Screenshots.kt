@@ -161,8 +161,8 @@ fun main(args: Array<String>) {
     shot("08-buyers-suppliers", at(Section.CATALOG))
     val raymondParty = app.catalog.list(com.example.otaapplication.data.PartyType.SUPPLIER, "Raymond").first()
     val kapoor = app.catalog.list(com.example.otaapplication.data.PartyType.BUYER, "Kapoor").first()
-    shot("08b-supplier-detail", at(Section.CATALOG).apply { party = raymondParty }, height = 1250)
-    shot("08c-buyer-detail", at(Section.CATALOG).apply { party = kapoor }, height = 1250)
+    shot("08b-supplier-detail", at(Section.CATALOG).apply { viewParty(raymondParty) }, height = 1250)
+    shot("08c-buyer-detail", at(Section.CATALOG).apply { viewParty(kapoor) }, height = 1250)
     // Particulars over several lines (design / colour numbers), in the editor, the detail and the PDF.
     val multi = demo.orders.list().first { it.billNos.isEmpty() }.let { row ->
         val items = row.data.items.mapIndexed { i, item ->

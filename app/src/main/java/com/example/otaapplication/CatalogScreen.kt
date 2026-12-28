@@ -77,7 +77,9 @@ fun CatalogScreen(
     viewing: Party? = null,
     onViewingChange: (Party?) -> Unit = {},
     remoteOrderChanges: Int = 0,
-    onOpenOrder: (OrderSummary) -> Unit = {}
+    onOpenOrder: (OrderSummary) -> Unit = {},
+    partyTab: PartyBook.Tab? = null,
+    onPartyTabChange: (String, PartyBook.Tab) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,7 +115,9 @@ fun CatalogScreen(
             remoteChanges = remoteOrderChanges + version,
             onBack = { onViewingChange(null) },
             onEdit = { editing = shown },
-            onOpenOrder = onOpenOrder
+            onOpenOrder = onOpenOrder,
+            selectedTab = partyTab,
+            onTabChange = { onPartyTabChange(shown.id, it) }
         )
     } else
     Box(modifier = Modifier.fillMaxSize()) {

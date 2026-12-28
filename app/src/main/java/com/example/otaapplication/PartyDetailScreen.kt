@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.example.otaapplication.ui.icons.*
@@ -46,6 +50,7 @@ import com.example.otaapplication.ui.theme.BillReceivedContainer
 import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnBillReceivedContainer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The book of one party plus what the cards need to open each record. */
@@ -69,7 +74,9 @@ fun PartyDetailScreen(
     remoteChanges: Int,
     onBack: () -> Unit,
     onEdit: () -> Unit,
-    onOpenOrder: (OrderSummary) -> Unit
+    onOpenOrder: (OrderSummary) -> Unit,
+    selectedTab: PartyBook.Tab? = null,
+    onTabChange: (PartyBook.Tab) -> Unit = {}
 ) {
     val unmatched = PartyBook.isUnmatched(party)
     var openOnly by rememberSaveable(party.id) { mutableStateOf(false) }
@@ -116,6 +123,8 @@ fun PartyDetailScreen(
                         onOpenOnlyChange = { openOnly = it },
                         counterparty = counterparty,
                         onCounterpartyChange = { counterparty = it },
+                        selectedTab = selectedTab,
+                        onTabChange = onTabChange,
                         onOpenOrder = { id -> loaded.orders[id]?.let(onOpenOrder) },
                         onOpenBill = { pages = listOf(PaymentPage.BillView(it)) },
                         onOpenAdvice = { pages = listOf(PaymentPage.AdviceView(it)) }
@@ -160,14 +169,106 @@ private fun PartyBookList(
     onOpenOnlyChange: (Boolean) -> Unit,
     counterparty: String?,
     onCounterpartyChange: (String?) -> Unit,
+    selectedTab: PartyBook.Tab?,
+    onTabChange: (PartyBook.Tab) -> Unit,
     onOpenOrder: (String) -> Unit,
     onOpenBill: (String) -> Unit,
     onOpenAdvice: (String) -> Unit
 ) {
     val whole = data.book
-    val shown = remember(whole, openOnly, counterparty) { whole.view(openOnly, counterparty) }
     val focus = remember(whole, counterparty) { whole.view(openOnly = false, counterparty = counterparty) }
+    val tabs = PartyBook.Tab.entries
+    val pager = rememberPagerState(initialPage = (selectedTab ?: whole.defaultTab).ordinal) { tabs.size }
+    val scope = rememberCoroutineScope()
+    val reportTab by rememberUpdatedState(onTabChange)
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage }.collect { reportTab(tabs[it]) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val summaryMaxHeight = (maxHeight - 200.dp).coerceAtLeast(maxHeight * 0.45f)
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.heightIn(max = summaryMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (whole.unmatched) Text("No unique catalog match. Open a record to review the name entered.")
+                SummaryCard(focus)
+                data.habits?.let { HabitsCard(it) }
+                PartyFilters(whole, openOnly, onOpenOnlyChange, counterparty, onCounterpartyChange)
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                tabs.forEachIndexed { index, tab ->
+                    val count = remember(focus, tab, openOnly) { focus.count(tab, openOnly) }
+                    SegmentedButton(
+                        selected = pager.currentPage == index,
+                        onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                        icon = {}
+                    ) {
+                        Text("${tab.label} $count", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
+                PartyRecordList(tabs[page], data, focus, openOnly, onOpenOrder, onOpenBill, onOpenAdvice)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PartyFilters(
+    whole: PartyBook.Book,
+    openOnly: Boolean,
+    onOpenOnlyChange: (Boolean) -> Unit,
+    counterparty: String?,
+    onCounterpartyChange: (String?) -> Unit
+) {
     val otherLabel = if (whole.type == PartyType.BUYER) "suppliers" else "buyers"
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf(true to "Open only", false to "All").forEachIndexed { i, (value, label) ->
+                SegmentedButton(
+                    selected = openOnly == value,
+                    onClick = { onOpenOnlyChange(value) },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2)
+                ) { Text(label) }
+            }
+        }
+        if (whole.counterparties.size > 1) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "all") {
+                    FilterChip(selected = counterparty == null, onClick = { onCounterpartyChange(null) }, label = { Text("All $otherLabel") })
+                }
+                items(whole.counterparties, key = { it.key }) { c ->
+                    FilterChip(
+                        selected = counterparty == c.key,
+                        onClick = { onCounterpartyChange(if (counterparty == c.key) null else c.key) },
+                        label = {
+                            Text(
+                                if (c.outstanding > 0) "${c.name} · ${rupees(c.outstanding)}" else c.name,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartyRecordList(
+    tab: PartyBook.Tab,
+    data: PartyData,
+    focus: PartyBook.Book,
+    openOnly: Boolean,
+    onOpenOrder: (String) -> Unit,
+    onOpenBill: (String) -> Unit,
+    onOpenAdvice: (String) -> Unit
+) {
+    val shown = remember(focus, tab, openOnly) { focus.forTab(tab, openOnly) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = WindowInsets.navigationBars.asPaddingValues().let {
@@ -175,54 +276,17 @@ private fun PartyBookList(
         },
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (whole.unmatched) item(key = "unmatched") {
-            Text("No unique catalog match. Open a record to review the name entered.")
+        if (shown.count(tab, false) == 0) item(key = "empty") {
+            Text(tab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
         }
-        item(key = "summary") { SummaryCard(focus) }
-        data.habits?.let { habits -> item(key = "habits") { HabitsCard(habits) } }
-        item(key = "filters") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(true to "Open only", false to "All").forEachIndexed { i, (value, label) ->
-                        SegmentedButton(
-                            selected = openOnly == value,
-                            onClick = { onOpenOnlyChange(value) },
-                            shape = SegmentedButtonDefaults.itemShape(i, 2)
-                        ) { Text(label) }
-                    }
-                }
-                if (whole.counterparties.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item(key = "all") {
-                            FilterChip(selected = counterparty == null, onClick = { onCounterpartyChange(null) }, label = { Text("All $otherLabel") })
-                        }
-                        items(whole.counterparties, key = { it.key }) { c ->
-                            FilterChip(
-                                selected = counterparty == c.key,
-                                onClick = { onCounterpartyChange(if (counterparty == c.key) null else c.key) },
-                                label = {
-                                    Text(
-                                        if (c.outstanding > 0) "${c.name} · ${rupees(c.outstanding)}" else c.name,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp)
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        section("bills", "Bills", Icons.AutoMirrored.Filled.ReceiptLong, shown.bills.size, if (openOnly) "No bills due" else "No bills")
         items(shown.bills, key = { "b" + it.bill.id }) { entry ->
             val item = BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
             BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier.animateItem())
         }
-        section("orders", "Orders", Icons.Default.History, shown.orders.size, if (openOnly) "No open orders" else "No orders")
         items(shown.orders, key = { "o" + it.order.id }) { entry ->
-            val partyLabel = whole.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
+            val partyLabel = shown.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
             OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
         }
-        section("advices", "Payment advices", Icons.Default.Payments, shown.advices.size, if (openOnly) "No advices on bills still due" else "No payment advices")
         items(shown.advices, key = { "a" + it.advice.id }) { entry ->
             data.advices[entry.advice.id]?.let { AdviceCard(it, onClick = { onOpenAdvice(entry.advice.id) }, modifier = Modifier.animateItem()) }
         }
@@ -234,21 +298,6 @@ private fun PartyBookList(
                     "Open items are always here. Older settled records are on the desktop.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.section(key: String, title: String, icon: ImageVector, count: Int, empty: String) {
-    item(key = "h-$key") {
-        Column(Modifier.animateItem()) {
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text("$title ($count)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-            }
-            if (count == 0) {
-                Text(empty, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 26.dp, top = 4.dp))
             }
         }
     }

@@ -55,7 +55,7 @@ fun CatalogScreen() {
     val nav = LocalNav.current
     nav.party?.let { open ->
         androidx.compose.runtime.key(open.id) {
-            PartyDetail(open, onBack = { nav.party = null }, onChanged = { nav.party = it })
+            PartyDetail(open, onBack = { nav.viewParty(null) }, onChanged = nav::viewParty)
         }
         return
     }
@@ -79,14 +79,14 @@ fun CatalogScreen() {
                 Box(Modifier.padding(14.dp)) {
                     Field(query, { query = it }, "Search ${type.pluralLabel.lowercase()} by name, city, phone, GSTIN", Modifier.fillMaxWidth(), trailing = { Icon(Icons.Default.Search, null) })
                 }
-                TextButton(onClick = { nav.party = PartyBook.unmatched(type) }, modifier = Modifier.padding(horizontal = 10.dp)) {
+                TextButton(onClick = { nav.viewParty(PartyBook.unmatched(type)) }, modifier = Modifier.padding(horizontal = 10.dp)) {
                     Text("Unmatched names")
                 }
                 TableHeader(listOf(Col("Name", 2f), Col("City", 1f), Col("Phone", 1f), Col("GSTIN", 1.2f)))
                 if (parties.isEmpty()) Empty(if (query.isBlank()) "No ${type.pluralLabel.lowercase()} yet" else "Nothing matches \"$query\"")
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(parties, key = { it.id }) { p ->
-                        TableRow(editing?.id == p.id, { editing = null; nav.party = p }) {
+                        TableRow(editing?.id == p.id, { editing = null; nav.viewParty(p) }) {
                             Cell(p.name, 2f, bold = true)
                             Cell(p.city, 1f)
                             Cell(p.phone, 1f)
@@ -100,7 +100,7 @@ fun CatalogScreen() {
                 if (e == null) Panel(Modifier.fillMaxSize()) {
                     Empty("Select a ${type.label.lowercase()} to see its orders, bills, payment advices and what is due, or add a new one")
                 }
-                else androidx.compose.runtime.key(e.id, e.type) { PartyForm(e, onDone = { editing = null; if (it != null) nav.party = it }) }
+                else androidx.compose.runtime.key(e.id, e.type) { PartyForm(e, onDone = { editing = null; if (it != null) nav.viewParty(it) }) }
             }
         }
     }

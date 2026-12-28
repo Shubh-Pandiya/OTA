@@ -119,6 +119,13 @@ class Navigator {
 
     /** The buyer or supplier open in Buyers & Suppliers; kept while its records are opened elsewhere. */
     var party by mutableStateOf<com.example.otaapplication.data.Party?>(null)
+        private set
+    var partyTab by mutableStateOf<com.example.otaapplication.data.PartyBook.Tab?>(null)
+
+    fun viewParty(party: com.example.otaapplication.data.Party?) {
+        if (this.party?.id != party?.id) partyTab = null
+        this.party = party
+    }
 
     fun go(section: Section, target: Target? = null) {
         this.target = target

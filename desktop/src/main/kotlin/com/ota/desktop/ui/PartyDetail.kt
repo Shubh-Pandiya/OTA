@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
@@ -22,12 +24,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +51,7 @@ import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentHabits
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
+import kotlinx.coroutines.launch
 
 /**
  * A buyer's or supplier's full history from the desktop's permanent store: orders, bills and
@@ -96,7 +105,6 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
                     }
                 } else {
                     val focus = remember(whole, counterparty) { whole.view(openOnly = false, counterparty = counterparty?.key) }
-                    val shown = remember(whole, openOnly, counterparty) { whole.view(openOnly, counterparty?.key) }
                     Summary(focus)
                     loaded?.second?.let { Spacer(Modifier.height(12.dp)); Habits(it) }
                     Spacer(Modifier.height(12.dp))
@@ -113,11 +121,41 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    val tabs = PartyBook.Tab.entries
+                    val pager = rememberPagerState(initialPage = (nav.partyTab ?: whole.defaultTab).ordinal) { tabs.size }
+                    val scope = rememberCoroutineScope()
+                    LaunchedEffect(pager, party.id) {
+                        snapshotFlow { pager.currentPage }.collect { nav.partyTab = tabs[it] }
+                    }
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        tabs.forEachIndexed { index, tab ->
+                            val count = remember(focus, openOnly, tab) { focus.count(tab, openOnly) }
+                            SegmentedButton(
+                                selected = pager.currentPage == index,
+                                onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                                shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                                icon = {}
+                            ) { Text("${tab.label} $count") }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Panel(Modifier.fillMaxSize(), padding = PaddingValues(0.dp)) {
-                        LazyColumn(Modifier.fillMaxSize()) {
-                            billsTable(shown, otherType, openOnly) { nav.go(Section.BILLS, Target.Bill(it)) }
-                            ordersTable(shown, otherType, openOnly) { nav.go(Section.ORDERS, Target.Order(it)) }
-                            advicesTable(shown, otherType, openOnly) { nav.go(Section.ADVICES, Target.Advice(it)) }
+                        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+                            val tab = tabs[page]
+                            val shown = remember(focus, openOnly, tab) { focus.forTab(tab, openOnly) }
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                when (tab) {
+                                    PartyBook.Tab.ORDERS -> ordersTable(shown, otherType) { nav.go(Section.ORDERS, Target.Order(it)) }
+                                    PartyBook.Tab.BILLS -> billsTable(shown, otherType) { nav.go(Section.BILLS, Target.Bill(it)) }
+                                    PartyBook.Tab.ADVICES -> advicesTable(shown, otherType) { nav.go(Section.ADVICES, Target.Advice(it)) }
+                                }
+                                if (shown.count(tab, false) == 0) {
+                                    item(key = "empty") {
+                                        Text(tab.emptyMessage(openOnly), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -187,28 +225,13 @@ private fun Stat(label: String, value: String, modifier: Modifier, color: Color 
     }
 }
 
-private fun LazyListScope.sectionTitle(title: String, count: Int) {
-    item(key = "t-$title") {
-        Text(
-            "$title ($count)", style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 8.dp)
-        )
-    }
-}
-
-private fun LazyListScope.emptyRow(key: String, text: String) {
-    item(key = "e-$key") { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
-}
-
-private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, openOnly: Boolean, open: (String) -> Unit) {
-    sectionTitle("Bills", book.bills.size)
+private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, open: (String) -> Unit) {
     item(key = "h-bills") {
         TableHeader(listOf(
             Col("Bill", 0f, width = BILL_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f),
             Col("Amount", 0f, TextAlign.End, AMOUNT_W), Col("Balance due", 0f, TextAlign.End, AMOUNT_W), Col("Status", 0f, width = STATUS_W)
         ))
     }
-    if (book.bills.isEmpty()) emptyRow("bills", if (openOnly) "No bills due" else "No bills")
     items(book.bills, key = { "b" + it.bill.id }) { e ->
         val b = e.bill
         TableRow(false, { open(b.id) }) {
@@ -222,15 +245,13 @@ private fun LazyListScope.billsTable(book: PartyBook.Book, other: PartyType, ope
     }
 }
 
-private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, openOnly: Boolean, open: (String) -> Unit) {
-    sectionTitle("Orders", book.orders.size)
+private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, open: (String) -> Unit) {
     item(key = "h-orders") {
         TableHeader(listOf(
             Col("Order", 0f, width = ORDER_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f), Col("Bills", 1f),
             Col("Due", 0f, TextAlign.End, AMOUNT_W), Col("Status", 0f, width = STATUS_W)
         ))
     }
-    if (book.orders.isEmpty()) emptyRow("orders", if (openOnly) "No open orders" else "No orders")
     items(book.orders, key = { "o" + it.order.id }) { e ->
         val o = e.order
         TableRow(false, { open(o.id) }) {
@@ -245,15 +266,13 @@ private fun LazyListScope.ordersTable(book: PartyBook.Book, other: PartyType, op
     }
 }
 
-private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, openOnly: Boolean, open: (String) -> Unit) {
-    sectionTitle("Payment advices", book.advices.size)
+private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, open: (String) -> Unit) {
     item(key = "h-advices") {
         TableHeader(listOf(
             Col("Advice", 0f, width = ADVICE_NO_W), Col("Date", 0f, width = DATE_W), Col(if (book.unmatched) "Names" else other.label, 2f), Col("Bills", 1f),
             Col("Paid", 0f, TextAlign.End, AMOUNT_W)
         ))
     }
-    if (book.advices.isEmpty()) emptyRow("advices", if (openOnly) "No advices on bills still due" else "No payment advices")
     items(book.advices, key = { "a" + it.advice.id }) { e ->
         val a = e.advice
         TableRow(false, { open(a.id) }) {
@@ -264,7 +283,6 @@ private fun LazyListScope.advicesTable(book: PartyBook.Book, other: PartyType, o
             Cell(rupees(a.paid), 0f, TextAlign.End, width = AMOUNT_W)
         }
     }
-    item(key = "end") { Spacer(Modifier.height(16.dp)) }
 }
 
 @Composable

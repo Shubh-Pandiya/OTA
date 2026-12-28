@@ -44,6 +44,14 @@ object PartyBook {
 
     data class Counterparty(val key: String, val name: String, val outstanding: Double, val openBills: Int)
 
+    enum class Tab(val label: String, private val openEmpty: String, private val allEmpty: String) {
+        ORDERS("Orders", "No open orders with this party", "No orders with this party"),
+        BILLS("Bills", "No bills due", "No bills with this party"),
+        ADVICES("Advices", "No advices on bills still due", "No payment advices with this party");
+
+        fun emptyMessage(openOnly: Boolean) = if (openOnly) openEmpty else allEmpty
+    }
+
     data class Book(
         val type: PartyType,
         val name: String,
@@ -62,6 +70,23 @@ object PartyBook {
         val unbilledOrders: Int get() = orders.count { it.state == OrderState.UNBILLED }
         val billed: Double get() = PaymentMath.round2(bills.sumOf { it.bill.amount ?: 0.0 })
         val received: Double get() = PaymentMath.round2(advices.sumOf { it.advice.paid })
+        val defaultTab: Tab get() = if (bills.any { it.open }) Tab.BILLS else Tab.ORDERS
+
+        fun count(tab: Tab, openOnly: Boolean): Int = when (tab) {
+            Tab.ORDERS -> if (openOnly) orders.count { it.open } else orders.size
+            Tab.BILLS -> if (openOnly) openBills else bills.size
+            Tab.ADVICES -> if (openOnly) advices.count { it.open } else advices.size
+        }
+
+        /** Prepare only the displayed records. Stable sorting preserves the book's newest-first order. */
+        fun forTab(tab: Tab, openOnly: Boolean): Book {
+            fun <T> List<T>.display(open: (T) -> Boolean) = if (openOnly) filter(open) else sortedByDescending(open)
+            return copy(
+                orders = if (tab == Tab.ORDERS) orders.display(OrderEntry::open) else emptyList(),
+                bills = if (tab == Tab.BILLS) bills.display(BillEntry::open) else emptyList(),
+                advices = if (tab == Tab.ADVICES) advices.display(AdviceEntry::open) else emptyList()
+            )
+        }
 
         fun partyLabel(buyer: String, supplier: String, other: String): String {
             if (!unmatched) return other
@@ -71,6 +96,7 @@ object PartyBook {
 
         /** Only open items and/or only those with one counterparty ([counterparty] is its key). */
         fun view(openOnly: Boolean, counterparty: String? = null): Book {
+            if (!openOnly && counterparty == null) return this
             fun keep(other: String, open: Boolean) = (!openOnly || open) && (counterparty == null || SearchText.partyKey(other) == counterparty)
             return copy(
                 orders = orders.filter { keep(it.other, it.open) },

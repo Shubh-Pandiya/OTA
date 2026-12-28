@@ -1,6 +1,7 @@
 package com.example.otaapplication.data
 
 import com.example.otaapplication.data.PartyBook.OrderState
+import com.example.otaapplication.data.PartyBook.Tab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +42,41 @@ class PartyBookTest {
         PartyType.BUYER to listOf("Ram Textiles", "Shyam Garments", "Kiran"),
         PartyType.SUPPLIER to listOf("Raymond", "Arvind")
     )
+
+    @Test
+    fun tabsShowOpenFirstThenNewestAndCountTheCurrentFilter() {
+        val buyer = "Ram Textiles"
+        val supplier = "Raymond Ltd"
+        val openOld = bill("OPEN1", buyer, supplier, 100.0)
+        val openNew = bill("OPEN2", buyer, supplier, 100.0).let {
+            it.copy(bill = it.bill.copy(billDate = it.bill.billDate!!.plusDays(1)))
+        }
+        val paid = bill("PAID", buyer, supplier, 100.0, settled = 100.0).let {
+            it.copy(bill = it.bill.copy(billDate = it.bill.billDate!!.plusDays(2)))
+        }
+        val orderRows = listOf(
+            order("Old", buyer, supplier, "OPEN1", day = 20260402),
+            order("New", buyer, supplier, "OPEN2", day = 20260403),
+            order("Settled", buyer, supplier, "PAID", day = 20260404)
+        )
+        val adviceRows = listOf(
+            advice("P1", buyer, supplier, 10.0, "OPEN1"),
+            advice("P2", buyer, supplier, 10.0, "OPEN2").copy(payDate = LocalDate.of(2026, 5, 2)),
+            advice("P3", buyer, supplier, 100.0, "PAID").copy(payDate = LocalDate.of(2026, 5, 3))
+        )
+        val book = PartyBook.build(PartyType.BUYER, buyer, orderRows, listOf(openOld, openNew, paid), adviceRows, catalog)
+
+        assertEquals(Tab.BILLS, book.defaultTab)
+        assertEquals(Tab.ORDERS, book.copy(bills = listOf(PartyBook.BillEntry(paid, supplier))).defaultTab)
+        assertEquals(listOf("New", "Old", "Settled"), book.forTab(Tab.ORDERS, false).orders.map { it.order.id })
+        assertEquals(listOf("OPEN2", "OPEN1", "PAID"), book.forTab(Tab.BILLS, false).bills.map { it.bill.billNo })
+        assertEquals(listOf("P2", "P1", "P3"), book.forTab(Tab.ADVICES, false).advices.map { it.advice.id })
+        val advicesOnly = book.forTab(Tab.ADVICES, true)
+        assertEquals(listOf("P2", "P1"), advicesOnly.advices.map { it.advice.id })
+        assertTrue(advicesOnly.bills.isEmpty() && advicesOnly.orders.isEmpty())
+        assertEquals(2, book.count(Tab.ADVICES, true))
+        assertEquals(0, book.view(false, SearchText.partyKey("Arvind")).count(Tab.ADVICES, false))
+    }
 
     @Test
     fun catalogBuyersSharingWordsKeepTheirOwnBooks() {
