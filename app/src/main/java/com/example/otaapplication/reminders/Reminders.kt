@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.otaapplication.MainActivity
 import com.example.otaapplication.R
+import com.example.otaapplication.data.DataSet
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,7 @@ object Reminders {
     internal const val ACTION_FIRE = "com.example.otaapplication.REMINDER_FIRE"
     internal const val ACTION_DONE = "com.example.otaapplication.REMINDER_DONE"
     internal const val EXTRA_ID = "todo_id"
+    internal const val EXTRA_TEST_MODE = "todo_test_mode"
     private const val CHANNEL = "reminders"
     private const val NOTIFICATION_BASE = 100_000
 
@@ -44,6 +46,7 @@ object Reminders {
 
     fun setDone(context: Context, id: Long, done: Boolean) {
         val todo = TodoStore.get(context).get(id) ?: return
+        if (todo.done == done) return
         save(context, todo.copy(done = done, doneAt = if (done) System.currentTimeMillis() else null))
     }
 
@@ -99,7 +102,7 @@ object Reminders {
 
     private fun alarmIntent(context: Context, id: Long): PendingIntent = PendingIntent.getBroadcast(
         context, id.toInt(),
-        Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).putExtra(EXTRA_ID, id),
+        reminderIntent(context, ACTION_FIRE, id),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -125,7 +128,7 @@ object Reminders {
         )
         val markDone = PendingIntent.getBroadcast(
             context, id.toInt(),
-            Intent(context, ReminderReceiver::class.java).setAction(ACTION_DONE).putExtra(EXTRA_ID, id),
+            reminderIntent(context, ACTION_DONE, id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val text = listOfNotNull(todo.minute?.let { "Reminder at ${TodoLists.timeLabel(it)}" }, "Tap to open Home").joinToString(" · ")
@@ -149,4 +152,8 @@ object Reminders {
     internal fun cancelNotification(context: Context, id: Long) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_BASE + id.toInt())
     }
+
+    private fun reminderIntent(context: Context, action: String, id: Long) =
+        Intent(context, ReminderReceiver::class.java).setAction(action)
+            .putExtra(EXTRA_ID, id).putExtra(EXTRA_TEST_MODE, DataSet.isTest(context))
 }

@@ -5,6 +5,7 @@ import com.example.otaapplication.widget.HomeWidget
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import com.example.otaapplication.data.DataSet
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteOpenHelper
 import com.example.otaapplication.security.EncryptedDb
@@ -13,8 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /** Small local table of Home to-dos. Kept apart from the order database: nothing here syncs. */
-class TodoStore private constructor(private val context: Context) :
-    SQLiteOpenHelper(context, DB_NAME, EncryptedDb.keyFor(context, DB_NAME), null, 1, 0, null, null, false) {
+class TodoStore private constructor(private val context: Context, name: String) :
+    SQLiteOpenHelper(context, name, EncryptedDb.keyFor(context, name), null, 1, 0, null, null, false) {
 
     private val _changes = MutableStateFlow(0)
     /** Bumped on every write, including ones made from a notification while the app is open. */
@@ -92,8 +93,12 @@ class TodoStore private constructor(private val context: Context) :
 
     companion object {
         const val DB_NAME = "todos.db"
+        internal const val TEST_DB_NAME = "todos_test.db"
         @Volatile private var instance: TodoStore? = null
         fun get(context: Context): TodoStore =
-            instance ?: synchronized(this) { instance ?: TodoStore(context.applicationContext).also { instance = it } }
+            instance ?: synchronized(this) {
+                instance ?: TodoStore(context.applicationContext, if (DataSet.isTest(context)) TEST_DB_NAME else DB_NAME)
+                    .also { instance = it }
+            }
     }
 }

@@ -15,7 +15,7 @@ import javax.crypto.spec.PBEKeySpec
  * has one, fingerprint unlock. The app locks on a cold start and when it comes back after being
  * away longer than [timeoutMs]. Sync keeps running while locked; only the screen is covered.
  */
-class AppLock private constructor(context: Context) {
+class AppLock private constructor(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _locked = MutableStateFlow(enabled)
@@ -50,6 +50,7 @@ class AppLock private constructor(context: Context) {
             .remove(KEY_LOCKOUT_UNTIL)
             .commit()
         _settings.value++
+        com.example.otaapplication.widget.HomeWidget.refresh(context)
     }
 
     /** Turns the lock off (after the PIN or the cloud password was confirmed). */
@@ -58,6 +59,7 @@ class AppLock private constructor(context: Context) {
             .remove(KEY_FAILURES).remove(KEY_LOCKOUT_UNTIL).putBoolean(KEY_BIOMETRIC, false).commit()
         _locked.value = false
         _settings.value++
+        com.example.otaapplication.widget.HomeWidget.refresh(context)
     }
 
     sealed interface Result {
@@ -125,6 +127,6 @@ class AppLock private constructor(context: Context) {
 
         @Volatile private var instance: AppLock? = null
         fun get(context: Context): AppLock =
-            instance ?: synchronized(this) { instance ?: AppLock(context).also { instance = it } }
+            instance ?: synchronized(this) { instance ?: AppLock(context.applicationContext).also { instance = it } }
     }
 }

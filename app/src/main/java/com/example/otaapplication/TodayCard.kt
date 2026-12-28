@@ -95,19 +95,12 @@ fun TodayCard(refreshKey: Int) {
         canNotify = Reminders.canNotify(context)
         onTime = Reminders.canRingOnTime(context)
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canNotify = it }
     var editing by remember { mutableStateOf<Todo?>(null) }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
 
     fun add(day: LocalDate = today) { editing = Todo(title = "", day = day.toEpochDay()) }
     fun toggle(todo: Todo) { scope.launch(Dispatchers.IO) { Reminders.setDone(context, todo.id, !todo.done) } }
-    fun save(todo: Todo) {
-        scope.launch(Dispatchers.IO) { Reminders.save(context, todo) }
-        // Asked the first time a reminder is set, so the alert can reach the phone's tray.
-        if (todo.minute != null && !todo.done && !Reminders.canNotify(context)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    fun delete(todo: Todo) { scope.launch(Dispatchers.IO) { Reminders.delete(context, todo.id) } }
 
     val items = remember(all, today) { all?.let { TodoLists.today(it, today, zone) }.orEmpty() }
     val doneCount = items.count { it.done }
@@ -199,15 +192,7 @@ fun TodayCard(refreshKey: Int) {
         }
     }
 
-    editing?.let { todo ->
-        TodoEditor(
-            initial = todo,
-            today = today,
-            onDismiss = { editing = null },
-            onSave = { save(it); editing = null },
-            onDelete = { delete(it); editing = null }
-        )
-    }
+    TodoEditDialog(editing, today, onDismiss = { editing = null }, onPermission = { canNotify = it })
     if (showAll) {
         TodoListDialog(
             all = all.orEmpty(),
@@ -270,6 +255,31 @@ private fun PermissionHint(text: String, action: String, onClick: () -> Unit) {
             TextButton(onClick = onClick) { Text(action) }
         }
     }
+}
+
+@Composable
+internal fun TodoEditDialog(todo: Todo?, today: LocalDate, onDismiss: () -> Unit, onPermission: (Boolean) -> Unit = {}) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), onPermission)
+    if (todo == null) return
+    TodoEditor(todo, today, onDismiss,
+        onSave = { updated ->
+            scope.launch {
+                withContext(Dispatchers.IO) { Reminders.save(context, updated) }
+                if (updated.minute != null && !updated.done && !Reminders.canNotify(context)) {
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                onDismiss()
+            }
+        },
+        onDelete = { deleted ->
+            scope.launch {
+                withContext(Dispatchers.IO) { Reminders.delete(context, deleted.id) }
+                onDismiss()
+            }
+        }
+    )
 }
 
 /** Add or edit one to-do: what, which day, and an optional reminder time. */

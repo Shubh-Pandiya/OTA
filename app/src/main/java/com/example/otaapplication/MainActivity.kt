@@ -1,6 +1,8 @@
 package com.example.otaapplication
 
 import com.example.otaapplication.widget.HomeWidget
+import com.example.otaapplication.widget.TodoWidgetAction
+import com.example.otaapplication.widget.TodoWidgetLink
 
 import android.content.Context
 import android.content.Intent
@@ -10,6 +12,9 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import com.example.otaapplication.reminders.Reminders
+import com.example.otaapplication.reminders.Todo
+import com.example.otaapplication.reminders.TodoStore
+import com.example.otaapplication.data.DataSet
 import android.os.Environment
 import android.text.Layout
 import android.text.StaticLayout
@@ -232,7 +237,12 @@ class MainActivity : ComponentActivity() {
         // Not again when the activity is recreated from the same launch.
         intent?.getStringExtra(HomeWidget.EXTRA_OPEN)?.let { target ->
             intent.removeExtra(HomeWidget.EXTRA_OPEN)
-            if (fresh) widgetRequest = target to ((widgetRequest?.second ?: 0) + 1)
+            val completion = intent.getStringExtra(HomeWidget.EXTRA_COMPLETION)
+            intent.removeExtra(HomeWidget.EXTRA_COMPLETION)
+            if (fresh && (TodoWidgetLink.parse(target)?.action != TodoWidgetAction.DONE ||
+                    completion == HomeWidget.completionToken(this))) {
+                widgetRequest = target to ((widgetRequest?.second ?: 0) + 1)
+            }
         }
     }
 
@@ -280,7 +290,10 @@ class MainActivity : ComponentActivity() {
         // Index existing orders (including ones saved before search existed) in the background.
         lifecycleScope.launch(Dispatchers.IO) { syncOrderIndex(); shrinkOldOrderPdfs() }
         // Alarms are cleared when the app is force-stopped; setting them again on launch is cheap.
-        lifecycleScope.launch(Dispatchers.IO) { Reminders.rescheduleAll(this@MainActivity) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            Reminders.rescheduleAll(this@MainActivity)
+            HomeWidget.refresh(this@MainActivity)
+        }
         lifecycleScope.launch(Dispatchers.IO) { runCatching { updater.cleanUp() } }
         // Pictures saved by versions before 1.2 were plain JPEGs; encrypt them once.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { com.example.otaapplication.data.AdviceImageFiles.forContext(this@MainActivity).sealExisting() } }
@@ -412,23 +425,41 @@ class MainActivity : ComponentActivity() {
         // Widget shortcuts, once the app is unlocked.
         var showOrderStatus by remember { mutableStateOf<com.example.otaapplication.data.BillStatusFilter?>(null) }
         var showOverdueBills by remember { mutableStateOf(false) }
+        var widgetTodo by remember { mutableStateOf<Todo?>(null) }
         val widgetOpen = widgetRequest
         val locked by appLock.locked.collectAsState()
         LaunchedEffect(widgetOpen, locked) {
             val target = widgetOpen?.first ?: return@LaunchedEffect
             if (locked) return@LaunchedEffect
-            widgetRequest = null
             when (target) {
-                HomeWidget.OPEN_NEW_ORDER -> currentScreen = Screen.OrderEntry
+                HomeWidget.OPEN_NEW_ORDER -> {
+                    focusedOrderState = null
+                    focusedUuid = null
+                    returnToParty = false
+                    currentScreen = Screen.OrderEntry
+                }
                 HomeWidget.OPEN_ADD_BILL -> { pendingPage = PaymentPage.BillEdit(null); currentScreen = Screen.Bills }
                 HomeWidget.OPEN_SCAN_BILL -> { pendingPage = PaymentPage.BillEdit(null, scan = true); currentScreen = Screen.Bills }
                 HomeWidget.OPEN_NEW_ADVICE -> { pendingPage = PaymentPage.AdviceEdit(null); currentScreen = Screen.Advices }
                 HomeWidget.OPEN_NOT_BILLED -> { showOrderStatus = com.example.otaapplication.data.BillStatusFilter.PENDING; currentScreen = Screen.OrderHistory }
                 HomeWidget.OPEN_OVERDUE -> { showOverdueBills = true; currentScreen = Screen.Bills }
-                else -> currentScreen = Screen.Home
+                else -> {
+                    currentScreen = Screen.Home
+                    val link = TodoWidgetLink.parse(target)
+                    if (link != null && link.testMode == DataSet.isTest(this@MainActivity) && !AppMove.isMovedOut(this@MainActivity)) {
+                        if (link.action == TodoWidgetAction.DONE) {
+                            withContext(Dispatchers.IO) { Reminders.setDone(this@MainActivity, link.id, true) }
+                        } else {
+                            widgetTodo = if (link.id == 0L) Todo(title = "", day = LocalDate.now().toEpochDay())
+                            else withContext(Dispatchers.IO) { TodoStore.get(this@MainActivity).get(link.id) }
+                        }
+                    }
+                }
             }
             drawerState.close()
+            if (widgetRequest == widgetOpen) widgetRequest = null
         }
+        TodoEditDialog(if (locked) null else widgetTodo, LocalDate.now(), onDismiss = { widgetTodo = null })
 
         BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
         BackHandler(enabled = drawerState.isClosed && currentScreen != Screen.Home) { currentScreen = Screen.Home }

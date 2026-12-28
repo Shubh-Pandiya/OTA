@@ -29,8 +29,8 @@ import java.util.zip.ZipOutputStream
 object MoveBackup {
     private const val FORMAT = 1
     private const val MANIFEST = "manifest.json"
-    val DATABASES = listOf(OtaDatabase.DB_NAME, TodoStore.DB_NAME)
-    private val SKIP_PREFS = setOf("ota_secure", "ota_updates", AppMove.PREFS)
+    val DATABASES = listOf(OtaDatabase.DB_NAME, TodoStore.DB_NAME, TodoStore.TEST_DB_NAME)
+    private val SKIP_PREFS = setOf("ota_secure", "ota_updates", "widget_actions", AppMove.PREFS)
     private val AUTH_KEYS = setOf("auth_access_token", "auth_refresh_token", "auth_expires_at", "auth_user_id", "auth_email")
     private const val IMAGES_DIR = "advice_images"
 

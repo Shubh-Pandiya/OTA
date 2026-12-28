@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_preview_surface" android:paddingHorizontal="10dp" android:paddingVertical="6dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/widget_label" android:maxLines="1" android:textColor="#211A22" android:textStyle="bold" android:textSize="14sp" />
+        <ImageView android:layout_width="32dp" android:layout_height="20dp" android:src="@drawable/ic_w_add" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="38dp" android:gravity="center_vertical">
+        <ImageView android:layout_width="36dp" android:layout_height="20dp" android:src="@drawable/ic_w_checkbox" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1"
+                android:text="@string/widget_preview_todo_1" android:textColor="#211A22" android:textSize="13sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/widget_overdue" android:textColor="#A32724" android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:gravity="center_vertical">
+        <ImageView android:layout_width="36dp" android:layout_height="20dp" android:src="@drawable/ic_w_checkbox" />
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:maxLines="1"
+            android:text="@string/widget_preview_todo_2" android:textColor="#211A22" android:textSize="13sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -15,6 +15,19 @@
     <string name="hint_discount">Less / Discount</string>
     <string name="hint_margin">Side</string>
     <string name="btn_generate_pdf">Generate PDF Order</string>
-    <string name="widget_label">OTA today</string>
-    <string name="widget_description">Today\'s to-dos, orders not billed and bills overdue (counts only), quick buttons and the next festival</string>
+    <string name="widget_label">To-dos &amp; reminders</string>
+    <string name="widget_description">See what needs attention today, check off completed tasks, or add a reminder.</string>
+    <string name="widget_quick_label">Quick actions</string>
+    <string name="widget_quick_description">Open New order, Add bill, Scan bill, or New advice straight from your home screen.</string>
+    <string name="widget_counts_label">At a glance</string>
+    <string name="widget_counts_description">See counts for overdue bills and orders not yet billed, then tap to open the list.</string>
+    <string name="widget_new_order">New order</string>
+    <string name="widget_add_bill">Add bill</string>
+    <string name="widget_scan_bill">Scan bill</string>
+    <string name="widget_new_advice">New advice</string>
+    <string name="widget_overdue">Overdue</string>
+    <string name="widget_overdue_bills">Overdue bills</string>
+    <string name="widget_not_billed">Not billed</string>
+    <string name="widget_preview_todo_1">Confirm delivery</string>
+    <string name="widget_preview_todo_2">Call the supplier</string>
 </resources>

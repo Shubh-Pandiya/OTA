@@ -90,7 +90,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Home-screen widget: today's to-dos, order and bill counts (no amounts), shortcuts, next festival. -->
+        <!-- Keep the original receiver so placed widgets become To-dos & reminders. -->
         <receiver
             android:name=".widget.OtaWidgetReceiver"
             android:exported="true"
@@ -101,6 +101,20 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/ota_widget_info" />
+        </receiver>
+        <receiver android:name=".widget.QuickActionsWidgetReceiver" android:exported="true"
+            android:label="@string/widget_quick_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ota_widget_quick_info" />
+        </receiver>
+        <receiver android:name=".widget.CountsWidgetReceiver" android:exported="true"
+            android:label="@string/widget_counts_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ota_widget_counts_info" />
         </receiver>
         <!-- Redraws the widget for a new day: an alarm just after midnight, and after clock changes, a reboot or an app update. -->
         <receiver

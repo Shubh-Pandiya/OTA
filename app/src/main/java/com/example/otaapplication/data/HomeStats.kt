@@ -3,6 +3,9 @@ package com.example.otaapplication.data
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+internal fun isOverdueBill(balance: Double?, date: LocalDate?, today: LocalDate): Boolean =
+    (balance ?: 0.0) > 0.005 && HomeStats.ageIndex(date, today) == HomeStats.OVER_90
+
 /** Outstanding bills of one age band, by bill date. */
 data class AgeBucket(val label: String, val count: Int, val amount: Double)
 

@@ -3,6 +3,7 @@ package com.example.otaapplication.reminders
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.otaapplication.data.DataSet
 import kotlin.concurrent.thread
 
 /** A reminder's alarm rang, or "Mark done" was tapped on its notification. */
@@ -12,6 +13,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread(name = "reminder") {
             try {
+                if (intent.getBooleanExtra(Reminders.EXTRA_TEST_MODE, false) != DataSet.isTest(context)) return@thread
                 when (intent.action) {
                     Reminders.ACTION_FIRE -> Reminders.fire(context, id)
                     Reminders.ACTION_DONE -> Reminders.setDone(context, id, true)

@@ -65,7 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import com.example.otaapplication.data.HomeStats
+import com.example.otaapplication.data.isOverdueBill
 
 enum class PaymentTab { ADVICES, BILLS }
 
@@ -114,7 +114,7 @@ fun PaymentAdviceScreen(
         else bills = withContext(Dispatchers.IO) {
             val all = deps.payments.bills(BillQuery(searchText, billStatus))
             if (!overdueOnly) all else LocalDate.now().let { today ->
-                all.filter { (it.bill.balance ?: 0.0) > 0.005 && HomeStats.ageIndex(it.bill.billDate, today) == HomeStats.OVER_90 }
+                all.filter { isOverdueBill(it.bill.balance, it.bill.billDate, today) }
             }
         }
     }
