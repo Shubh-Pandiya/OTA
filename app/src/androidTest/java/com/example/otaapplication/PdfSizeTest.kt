@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.otaapplication.data.Bill
+import com.example.otaapplication.data.BuyerStatement
 import com.example.otaapplication.data.LocalOrders
 import com.example.otaapplication.data.OrderHistoryStore
 import com.example.otaapplication.data.OrderRepository
@@ -16,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDate
 import kotlin.random.Random
 
 @RunWith(AndroidJUnit4::class)
@@ -36,6 +39,22 @@ class PdfSizeTest {
         assertTrue("/FontFile2" in text)
         assertFalse("Latin text written as Type 3 glyphs", "/Type3" in text)
         assertTrue("order PDF is ${pdf.length()} bytes", pdf.length() < 70_000)
+    }
+
+    @Test
+    fun buyerStatementUsesSubsetFontsAndNoImages() {
+        val date = LocalDate.of(2026, 12, 29)
+        val rows = List(12) { index ->
+            val days = (index + 1) * 11L
+            BuyerStatement.Row(Bill("b$index", "INV-20$index", date.minusDays(days), 3200.0, settled = 1025.0),
+                "Example Suiting and Shirting Fabrics Wholesale Depot", 1000.0, days)
+        }
+        val pdf = StatementPdf.write(context, BuyerStatement("Example Garments", date, null, rows))
+        val text = String(pdf.readBytes(), Charsets.ISO_8859_1)
+        assertTrue("/FontFile2" in text)
+        assertFalse("/Type3" in text)
+        assertFalse("/Subtype /Image" in text)
+        assertTrue("statement PDF is ${pdf.length()} bytes", pdf.length() < 60_000)
     }
 
     private fun jpeg(w: Int, h: Int): ByteArray {

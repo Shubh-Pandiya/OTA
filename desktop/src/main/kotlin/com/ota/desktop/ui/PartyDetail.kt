@@ -92,6 +92,9 @@ fun PartyDetail(party: Party, onBack: () -> Unit, onChanged: (Party?) -> Unit) {
             else (listOf(party.type.label) + place).joinToString(" · ")
         PageHeader(party.name, subtitle) {
             OutlinedButton(onClick = onBack) { IconText(Icons.AutoMirrored.Filled.ArrowBack, "All ${party.type.pluralLabel.lowercase()}") }
+            if (!unmatched && party.type == PartyType.BUYER && book?.type == party.type && book.name == party.name && !book.unmatched) {
+                StatementAction(book, counterparty?.key, app.payments)
+            }
             if (!unmatched) {
                 Button(onClick = { editing = !editing }) { IconText(Icons.Default.Edit, if (editing) "Close edit" else "Edit details") }
             }

@@ -105,7 +105,12 @@ fun PartyDetailScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            PartyHeader(party, onBack, onEdit.takeUnless { unmatched })
+            PartyHeader(party, onBack, onEdit.takeUnless { unmatched }) {
+                if (!unmatched && party.type == PartyType.BUYER) {
+                    data?.book?.takeIf { it.type == party.type && it.name == party.name && !it.unmatched }
+                        ?.let { StatementAction(it, counterparty, deps.payments) }
+                }
+            }
             AnimatedContent(
                 targetState = data,
                 transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
@@ -135,7 +140,7 @@ fun PartyDetailScreen(
 }
 
 @Composable
-private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: (() -> Unit)?) {
+private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: (() -> Unit)?, actions: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to ${party.type.pluralLabel.lowercase()}") }
         Box(
@@ -153,6 +158,7 @@ private fun PartyHeader(party: Party, onBack: () -> Unit, onEdit: (() -> Unit)?)
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
+        actions()
         if (onEdit != null) {
             IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit ${party.type.label.lowercase()}") }
         }

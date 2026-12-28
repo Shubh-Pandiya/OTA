@@ -104,21 +104,9 @@ object AdvicePdf {
         var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
         var canvas = page.canvas
 
-        // ---- Letterhead (same as the order form)
-        PdfMarks.drawLogo(context, canvas, RectF(LEFT, 40f, LEFT + 60f, 100f))
-        val centerX = PAGE_W / 2f
-        paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9f; paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Mob.: 94250-57961", RIGHT, 45f, paint); canvas.drawText("94068-03061", RIGHT, 58f, paint)
-        paint.textAlign = Paint.Align.CENTER; paint.textSize = 18f; paint.color = orange
-        canvas.drawText("ONKAR TEXTILE AGENCY", centerX, 55f, paint)
-        paint.color = Color.BLACK; paint.textSize = 11f
-        canvas.drawText("TEXTILE INDENTING AGENT — SINCE 1991", centerX, 72f, paint)
-        paint.typeface = fontRegular; paint.textSize = 10f
-        canvas.drawText("290, M.T. Cloth Market, INDORE - 452 002 (M.P.)", centerX, 88f, paint)
-        paint.typeface = fontBold; paint.textSize = 12f
-        canvas.drawText("PAYMENT ADVICE", centerX, 112f, paint)
+        PdfMarks.drawLetterhead(context, canvas, "PAYMENT ADVICE", fontRegular, fontBold)
 
-        paint.textAlign = Paint.Align.LEFT; paint.textSize = 11f
+        paint.typeface = fontBold; paint.textAlign = Paint.Align.LEFT; paint.textSize = 11f
         canvas.drawText("Advice No: ${AdviceNumber.display(advice.adviceNo)}", LEFT, 135f, paint)
         paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("Date: ${advice.payDate.format(dateFormat)}", RIGHT, 135f, paint)

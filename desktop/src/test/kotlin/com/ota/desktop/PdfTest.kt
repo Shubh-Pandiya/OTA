@@ -5,12 +5,15 @@ import com.example.otaapplication.OrderItem
 import com.example.otaapplication.data.AdviceLine
 import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.Bill
+import com.example.otaapplication.data.BuyerStatement
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PaymentAdvice
 import com.example.otaapplication.data.PaymentMode
 import com.ota.desktop.pdf.AdvicePdf
 import com.ota.desktop.pdf.OrderPdf
+import com.ota.desktop.pdf.StatementPdf
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import java.io.File
@@ -80,6 +83,33 @@ class PdfTest {
             .forEach { assertTrue(it in text, "missing '$it'") }
         assertEquals("PA-26270001.pdf", AdvicePdf.fileFor(advice).name)
         assertEquals("PA420261108001.pdf", AdvicePdf.fileFor(advice.copy(adviceNo = "PA420261108001")).name)
+    }
+
+    @Test
+    fun statementPdfIsSmallAndShowsOpenBalances() {
+        val date = LocalDate.of(2026, 12, 29)
+        val rows = listOf(14L, 33L, 54L, 72L, 95L, 116L).mapIndexed { index, days ->
+            BuyerStatement.Row(Bill("b$index", "INV-20${40 + index}", date.minusDays(days), 3200.0, settled = 1025.0),
+                if (index % 2 == 0) "Raymond Limited Suiting and Shirting Fabrics Wholesale Depot" else "Arvind Textiles",
+                1000.0, days)
+        }
+        val statement = BuyerStatement("Shree Ganesh Garments and Textile Manufacturing Private Limited", date, null, rows)
+        val file = StatementPdf.write(statement, File(out, statement.fileName))
+        val (text, pages) = render(file)
+        assertEquals(1, pages)
+        assertTrue(file.length() < 60_000, "statement PDF is ${file.length()} bytes")
+        Loader.loadPDF(file).use { doc ->
+            val resources = doc.getPage(0).resources
+            assertTrue(resources.xObjectNames.none { resources.getXObject(it) is PDImageXObject })
+        }
+        listOf("BUYER STATEMENT", "Supplier: All suppliers", "Statement date: 29-12-2026", "INV-2040", "Wholesale Depot",
+            "Amount (₹)", "Paid (₹)", "Balance (₹)", "2,175.00", "90+ days", "Total due", "13,050.00")
+            .forEach { assertTrue(it in text, "missing '$it'") }
+        val longer = statement.copy(rows = List(48) { rows[it % rows.size] })
+        val (multiText, morePages) = render(StatementPdf.write(longer, File(out, "statement-multipage.pdf")))
+        assertTrue(morePages > 1)
+        assertTrue(Regex("Bill date").findAll(multiText).count() > 1)
+        assertTrue("Total due" in multiText)
     }
 
     private val longBuyer = "Shree Shubh Laxmi Ganesh Garments and Textile Manufacturing Private Limited\n" +

@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import androidx.core.graphics.PathParser
 
 /**
@@ -26,6 +27,26 @@ object PdfMarks {
     fun drawLogo(context: Context, canvas: Canvas, dst: RectF) {
         val path = logo ?: parse(context.getString(R.string.logo_path)).also { logo = it }
         draw(canvas, path, dst, LOGO_COLOR)
+    }
+
+    fun drawLetterhead(context: Context, canvas: Canvas, title: String, regular: Typeface, bold: Typeface) {
+        drawLogo(context, canvas, RectF(40f, 40f, 100f, 100f))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = bold
+            textSize = 9f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("Mob.: 94250-57961", 555f, 45f, paint)
+        canvas.drawText("94068-03061", 555f, 58f, paint)
+        val center = 297.5f
+        paint.textAlign = Paint.Align.CENTER; paint.textSize = 18f; paint.color = Color.rgb(255, 111, 0)
+        canvas.drawText("ONKAR TEXTILE AGENCY", center, 55f, paint)
+        paint.color = Color.BLACK; paint.textSize = 11f
+        canvas.drawText("TEXTILE INDENTING AGENT — SINCE 1991", center, 72f, paint)
+        paint.typeface = regular; paint.textSize = 10f
+        canvas.drawText("290, M.T. Cloth Market, INDORE - 452 002 (M.P.)", center, 88f, paint)
+        paint.typeface = bold; paint.textSize = 12f
+        canvas.drawText(title, center, 112f, paint)
     }
 
     fun drawStamp(context: Context, canvas: Canvas, dst: RectF) {
