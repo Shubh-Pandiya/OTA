@@ -23,6 +23,7 @@ import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.SyncIds
 import com.ota.desktop.data.CatalogStore
 import com.ota.desktop.data.Deletions
+import com.ota.desktop.data.LocalHealth
 import com.ota.desktop.data.LocalSyncTable
 import com.ota.desktop.data.Numbers
 import com.ota.desktop.data.OpenItems
@@ -34,6 +35,7 @@ import com.ota.desktop.db.one
 import com.ota.desktop.db.query
 import com.ota.desktop.db.update
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +49,8 @@ import com.ota.desktop.data.ScanProfileCopy
 import com.ota.desktop.data.LocalRecords
 import com.example.otaapplication.cloud.EditConflict
 import com.example.otaapplication.cloud.EditGuard
+import com.example.otaapplication.cloud.HealthReport
+import com.example.otaapplication.cloud.SyncHealth
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,7 +70,10 @@ data class SyncStatus(
     val lastMaintenanceAt: Long? = null,
     val lastPurge: String? = null,
     /** Records edited here and elsewhere, set aside until someone picks a version. */
-    val conflicts: Int = 0
+    val conflicts: Int = 0,
+    /** The last sync health check (this data set's), and whether one is running. */
+    val health: HealthReport? = null,
+    val healthRunning: Boolean = false
 )
 
 /**
@@ -107,7 +114,7 @@ class SyncEngine(
     private val _status = MutableStateFlow(
         SyncStatus(
             lastSyncAt = kv.long(KEY_LAST_SYNC), lastMaintenanceAt = kv.long(KEY_LAST_MAINTENANCE), lastPurge = kv[KEY_LAST_PURGE],
-            usage = CloudUsage.parse(kv[KEY_USAGE])
+            usage = CloudUsage.parse(kv[KEY_USAGE]), health = HealthReport.parse(kv[KEY_HEALTH])
         )
     )
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -136,6 +143,7 @@ class SyncEngine(
     fun loadDataMode() {
         if (kv[KEY_DATA_MODE] == null) auth.session.value?.let { kv[KEY_DATA_MODE] = OtaAccounts.dataMode(it.email) }
         useDataMode(dataMode())
+        _status.update { it.copy(health = HealthReport.parse(kv[KEY_HEALTH])) }
     }
 
     private fun useDataMode(mode: String) {
@@ -167,12 +175,20 @@ class SyncEngine(
      * separate schemas, so switching never deletes or mixes anything; each set keeps its own
      * unsynced changes, which go up the next time its account signs in.
      */
-    suspend fun adoptDataMode(email: String) = mutex.withLock {
+    suspend fun adoptDataMode(email: String) = mutex.withLock { adoptDataModeLocked(email) }
+
+    suspend fun signIn(email: String, password: String) = mutex.withLock {
+        adoptDataModeLocked(auth.signIn(email, password).email)
+    }
+
+    suspend fun signOut() = mutex.withLock { auth.signOut() }
+
+    private suspend fun adoptDataModeLocked(email: String) {
         withContext(Dispatchers.IO) {
             val mode = OtaAccounts.dataMode(email)
             kv[KEY_DATA_MODE] = mode
             useDataMode(mode)
-            _status.update { it.copy(lastSyncAt = kv.long(KEY_LAST_SYNC), error = null, notices = emptyList()) }
+            _status.update { it.copy(lastSyncAt = kv.long(KEY_LAST_SYNC), error = null, notices = emptyList(), health = HealthReport.parse(kv[KEY_HEALTH])) }
         }
         refreshPending()
     }
@@ -187,11 +203,11 @@ class SyncEngine(
                 for (t in listOf("advice_lines", "payment_advices", "order_bills", "bills", "orders", "buyers", "suppliers", "pending_deletions", "sync_conflicts", "scan_profiles", "acc_vouchers", "acc_audit")) {
                     c.update("delete from ${Db.TEST}.$t")
                 }
-                c.update("delete from ${Db.TEST}.kv where key like 'cursor.%' or key like 'counter.%' or key = 'sync.last'")
+                c.update("delete from ${Db.TEST}.kv where key like 'cursor.%' or key like 'counter.%' or key = 'sync.last' or key like 'health.%'")
             }
             com.ota.desktop.AppPaths.testDocuments.deleteRecursively()
         }
-        _status.update { it.copy(lastSyncAt = null, error = null, notices = emptyList(), pending = pendingCount()) }
+        _status.update { it.copy(lastSyncAt = null, error = null, notices = emptyList(), pending = pendingCount(), health = null) }
         counts
     }
 
@@ -331,6 +347,40 @@ class SyncEngine(
             )
         }
         _status.value
+    }
+
+    /** True when the sync health check is due (about monthly; a failed one again the next day). */
+    fun healthDue(): Boolean = auth.session.value != null && !_status.value.healthRunning && HealthReport.due(_status.value.health, clock())
+
+    /**
+     * The sync health check runs independently of normal sync and stores one report per data set.
+     */
+    suspend fun healthCheck(force: Boolean = true): HealthReport? = mutex.withLock {
+        val session = auth.session.value ?: return@withLock null
+        val mode = OtaAccounts.dataMode(session.email)
+        if (mode != dataMode() || db.schema != (if (OtaAccounts.isTest(session.email)) Db.TEST else Db.PRODUCTION)) return@withLock null
+        if (!force && !healthDue()) return@withLock _status.value.health
+        _status.update { it.copy(healthRunning = true) }
+        try {
+            val report = try {
+                withContext(Dispatchers.IO) {
+                    SyncHealth(orderApi, LocalHealth(db, catalog), records, clock).run()
+                }
+            } catch (e: CloudException) {
+                HealthReport(clock(), error = if (e.storageFull) STORAGE_FULL else e.message)
+            } catch (e: java.io.IOException) {
+                HealthReport(clock(), error = "Offline: try again when connected.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                HealthReport(clock(), error = e.message ?: e.javaClass.simpleName)
+            }
+            withContext(Dispatchers.IO) { kv[KEY_HEALTH] = report.toJson() }
+            _status.update { it.copy(health = report) }
+            report
+        } finally {
+            _status.update { it.copy(healthRunning = false) }
+        }
     }
 
     /** True when maintenance has not run for [everyMillis]. */
@@ -725,6 +775,7 @@ class SyncEngine(
         private const val KEY_LAST_SYNC = "sync.last"
         private const val KEY_LAST_MAINTENANCE = "maintenance.last"
         private const val KEY_LAST_PURGE = "maintenance.summary"
+        private const val KEY_HEALTH = "health.report"
         private const val KEY_USAGE = "cloud.usage"
         private const val KEY_DATA_MODE = "data.mode"
         /** Per data set: its rows have been read again to learn their cloud revisions. */

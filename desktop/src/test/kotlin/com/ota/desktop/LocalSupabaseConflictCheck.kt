@@ -3,6 +3,7 @@ package com.ota.desktop
 import com.example.otaapplication.OrderFormData
 import com.example.otaapplication.OrderItem
 import com.example.otaapplication.cloud.EditGuard.Choice
+import com.example.otaapplication.cloud.HealthKind
 import com.example.otaapplication.cloud.PostgrestClient
 import com.example.otaapplication.cloud.SessionStore
 import com.example.otaapplication.cloud.SupabaseAuth
@@ -59,6 +60,40 @@ class LocalSupabaseConflictCheck {
         date = day.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")), buyer = "Live Check Buyer", supplier = "Live Check Mills",
         remarks = remarks, items = listOf(OrderItem("1", "Live check", "5", "60", "M"))
     )
+
+    @Test
+    fun healthCheckUsesRealTestTablesAndGuardedRepairs() = runBlocking {
+        if (url == null) return@runBlocking
+        val a = Device(TestDb.fresh())
+        val b = Device(TestDb.other())
+        a.signIn()
+        b.signIn()
+        val realBefore = cloud("select count(*) from public.orders").single()
+        val id = a.orders.create(order("Health check"), a.engine.allocateOrderNo(day)!!).id
+        a.sync()
+
+        val download = b.engine.healthCheck()!!
+        assertNull(download.error)
+        assertEquals(HealthKind.DOWNLOADED, download.items.single { it.id == id }.kind)
+        assertEquals("Health check", b.orders.get(id)!!.data.remarks)
+        assertEquals(realBefore, cloud("select count(*) from public.orders").single())
+
+        // Simulate a missing cloud copy on the disposable stack, without creating a tombstone.
+        cloud("delete from public.test_orders where id = '$id' returning id")
+        val upload = a.engine.healthCheck()!!
+        assertNull(upload.error)
+        assertEquals(HealthKind.UPLOADED, upload.items.single { it.id == id }.kind)
+        assertEquals(listOf("Health check"), cloud("select remarks from public.test_orders where id = '$id'"))
+
+        b.sync()
+        b.orders.delete(id)
+        b.sync()
+        val deleted = a.engine.healthCheck()!!
+        assertNull(deleted.error)
+        assertEquals(HealthKind.DELETED_ELSEWHERE, deleted.items.single { it.id == id }.kind)
+        assertEquals("Health check", a.orders.get(id)!!.data.remarks)
+        assertEquals(emptyList(), cloud("select id from public.test_orders where id = '$id'"))
+    }
 
     @Test
     fun twoLaptopsAgainstLocalSupabase() = runBlocking {

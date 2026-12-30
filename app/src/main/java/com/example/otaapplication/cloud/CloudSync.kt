@@ -24,6 +24,7 @@ import com.example.otaapplication.data.LocalRecords
 import com.example.otaapplication.data.OtaDatabase
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.PaymentRepository
+import com.example.otaapplication.data.PhoneHealth
 import com.example.otaapplication.data.SyncIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -66,7 +67,10 @@ data class CloudStatus(
     /** The cloud refused writes because it is out of space; edits stay pending on the phone. */
     val storageFull: Boolean = false,
     /** Records edited here and elsewhere, set aside until the user picks a version. */
-    val conflicts: Int = 0
+    val conflicts: Int = 0,
+    /** The last sync health check of this data set, and whether one is running. */
+    val health: HealthReport? = null,
+    val healthRunning: Boolean = false
 ) {
     val signedIn: Boolean get() = email != null
 }
@@ -138,7 +142,8 @@ class CloudSync private constructor(private val context: Context) {
             email = auth.session.value?.email,
             lastSyncAt = prefs.getLong(KEY_LAST_SYNC, 0).takeIf { it > 0 },
             usage = CloudUsage.parse(prefs.getString(KEY_USAGE, null)),
-            storageFull = prefs.getBoolean(KEY_STORAGE_FULL, false)
+            storageFull = prefs.getBoolean(KEY_STORAGE_FULL, false),
+            health = HealthReport.parse(DataSet.cursorPrefs(context).getString(KEY_HEALTH, null))
         )
     )
     val status: StateFlow<CloudStatus> = _status.asStateFlow()
@@ -302,6 +307,8 @@ class CloudSync private constructor(private val context: Context) {
         orderCursors.set(ScanProfileSync.TABLE, null)
         scanProfiles.clear()
         prefs.edit { remove(KEY_LAST_SYNC) }
+        DataSet.cursorPrefs(context).edit { remove(KEY_HEALTH) }
+        _status.update { it.copy(health = null) }
         _catalogChanges.update { it + 1 }
         _orderChanges.update { it + 1 }
     }
@@ -314,7 +321,7 @@ class CloudSync private constructor(private val context: Context) {
         scheduled = scope.launch {
             delay(delayMillis)
             // Not a child of this job: a newer request must not cancel a sync already running.
-            scope.launch { syncNow() }
+            scope.launch { healthCheckIfDue(); syncNow() }
         }
     }
 
@@ -331,7 +338,7 @@ class CloudSync private constructor(private val context: Context) {
                 // Skip a round if another sync (edit, reconnect, manual) ran recently.
                 if (System.currentTimeMillis() - lastAttemptAt >= FOREGROUND_POLL_MS - FOREGROUND_MIN_GAP_MS) {
                     // Separate job: leaving the app must not cut a round off halfway.
-                    scope.launch { syncNow() }.join()
+                    scope.launch { healthCheckIfDue(); syncNow() }.join()
                 }
             }
         }
@@ -453,6 +460,48 @@ class CloudSync private constructor(private val context: Context) {
                 _status.update { it.copy(syncing = false, pending = pendingCount(), conflicts = records.conflictCount()) }
                 HomeWidget.refresh(context)
             }
+        }
+    }
+
+    /** True when the sync health check is due on this phone (about monthly; a failed one again the next day). */
+    fun healthDue(): Boolean =
+        config.isConfigured && auth.session.value != null && !_status.value.healthRunning && HealthReport.due(_status.value.health, System.currentTimeMillis())
+
+    /** Runs the sync health check when it is due (called after automatic syncs). */
+    suspend fun healthCheckIfDue() {
+        if (healthDue()) healthCheck(force = false)
+    }
+
+    /**
+     * Compares records independently of normal sync so an audit never overwrites a mismatch.
+     * The report is kept per data set and shown in the sync status. Null when signed out.
+     */
+    suspend fun healthCheck(force: Boolean = true): HealthReport? = syncLock.withLock {
+        val session = auth.session.value ?: return@withLock null
+        if (!config.isConfigured || OtaAccounts.isTest(session.email) != DataSet.isTest(context)) return@withLock null
+        if (!force && !healthDue()) return@withLock _status.value.health
+        _status.update { it.copy(healthRunning = true) }
+        try {
+            val report = try {
+                withContext(Dispatchers.IO) {
+                    SyncHealth(orderApi, PhoneHealth(OtaDatabase.get(context), orders, repository, records), records).run()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                HealthReport(System.currentTimeMillis(), error = friendlyError(e))
+            }
+            DataSet.cursorPrefs(context).edit { putString(KEY_HEALTH, report.toJson()) }
+            _status.update { it.copy(health = report) }
+            if (report.downloaded > 0 || report.error != null) {
+                _orderChanges.update { it + 1 }
+                PartyMatch.catalogChanged()
+                _catalogChanges.update { it + 1 }
+            }
+            HomeWidget.refresh(context)
+            report
+        } finally {
+            _status.update { it.copy(healthRunning = false) }
         }
     }
 
@@ -583,6 +632,8 @@ class CloudSync private constructor(private val context: Context) {
         private const val KEY_USAGE_CHECKED = "cloud_usage_checked_at"
         private const val KEY_STORAGE_FULL = "cloud_storage_full"
         private const val KEY_BILLS_REPULLED = "bills_repulled_2_0_10"
+        /** In the data set's prefs: the last sync health check's report. */
+        private const val KEY_HEALTH = "health_report"
         /** "production" or "test": whose data this phone holds ([OtaAccounts.dataMode]). */
         private const val KEY_DATA_MODE = DataSet.KEY_DATA_MODE
         /** How often a known staff code is checked again (codes rarely change). */

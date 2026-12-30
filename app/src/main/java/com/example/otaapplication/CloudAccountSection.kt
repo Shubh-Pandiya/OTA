@@ -279,6 +279,7 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
                 TextButton(onClick = { showConflicts = true }) { Text("Review") }
             }
         }
+        HealthCheckLine(status, now, onCheck = { scope.launch { cloud.healthCheck() } })
         status.usage?.let { usage ->
             StatusLine(Icons.Default.Storage, "Cloud storage: ${usageText(usage)}", isError = usage.warning)
             StatusLine(
@@ -462,6 +463,40 @@ private fun StatusLine(
         SyncIcon(icon, busy, color, 18.dp)
         Spacer(Modifier.width(10.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
+}
+
+@Composable
+internal fun HealthCheckLine(status: CloudStatus, now: Long, onCheck: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val report = status.health
+    Column {
+        Text("Sync health check", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Runs about once a month. Restores missing records when safe and lists version differences without changing them.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        StatusLine(
+            Icons.Default.History, if (status.healthRunning) "Checking…" else report?.summary() ?: "Not checked yet",
+            isError = report?.error != null, busy = status.healthRunning
+        )
+        if (report != null) {
+            val whenChecked = DateUtils.getRelativeTimeSpanString(report.at, now, DateUtils.MINUTE_IN_MILLIS)
+            val settled = if (report.cleanedUp > 0) " · ${report.cleanedUp} settled records may have left the cloud as expected" else ""
+            Text("Checked $whenChecked$settled", style = MaterialTheme.typography.bodySmall)
+        }
+        Row {
+            TextButton(enabled = !status.syncing && !status.healthRunning, onClick = onCheck) { Text("Check now") }
+            if (report?.items?.isNotEmpty() == true) {
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide details" else "Show details") }
+            }
+        }
+        if (expanded && report != null) {
+            report.items.forEach {
+                Text("${it.kind.title}: ${it.table.replace('_', ' ')} · ${it.label}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (report.more > 0) Text("${report.more} more not shown", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

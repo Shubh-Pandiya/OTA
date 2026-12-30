@@ -104,6 +104,8 @@ fun SyncScreen() {
             Kpi("Last clean-up", ago(status.lastMaintenanceAt), if (admin) "On connect and every 6 hours" else "Run by the admin's laptop", Brand.Muted, Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
+        HealthPanel(status, signedIn = session != null)
+        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Panel(Modifier.weight(1f), title = "Cloud storage") {
                 if (u == null) Empty("Not known yet. It's read on the next sync.")
@@ -162,6 +164,64 @@ fun SyncScreen() {
                 toast("Couldn't clear test data: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 clearing = false
+            }
+        }
+    }
+}
+
+/** The sync health check: its last result, a details list and "Check now". */
+@Composable
+private fun HealthPanel(status: com.ota.desktop.sync.SyncStatus, signedIn: Boolean) {
+    val app = LocalApp.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    val report = status.health
+    var showAll by remember { mutableStateOf(false) }
+    Panel(Modifier.fillMaxWidth(), title = "Sync health check", actions = {
+        OutlinedButton(enabled = signedIn && !status.running && !status.healthRunning, onClick = {
+            scope.launch { app.engine.healthCheck()?.let { toast(it.summary()) } }
+        }) {
+            if (status.healthRunning) CircularProgressIndicator(Modifier.padding(end = 8.dp).width(16.dp).height(16.dp), strokeWidth = 2.dp)
+            Text(if (status.healthRunning) "Checking…" else "Check now")
+        }
+    }) {
+        Text(
+            "About once a month this laptop compares its records with the cloud's. It restores missing copies when safe " +
+                "and lists version differences without changing them.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        if (report == null) {
+            Text(if (status.healthRunning) "First check running…" else "Not checked yet. It runs automatically after a sync.", style = MaterialTheme.typography.bodyMedium)
+            return@Panel
+        }
+        val color = when {
+            report.error != null -> Brand.Red
+            report.needsLook > 0 -> Brand.Amber
+            else -> Brand.Green
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill(if (report.error != null) "Failed" else if (report.needsLook > 0) "Needs a look" else "Healthy", color)
+            Text(report.summary(), style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(
+            "Checked ${ago(report.at)}" + (if (report.cleanedUp > 0) " · ${report.cleanedUp} settled records cleaned up from the cloud as expected" else ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
+        )
+        if (report.items.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            val shown = if (showAll) report.items else report.items.take(12)
+            shown.forEach { item ->
+                Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(item.kind.title, if (item.kind.fixed) Brand.Green else Brand.Amber)
+                    Text("${item.table.replace('_', ' ')} · ${item.label}", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (report.more > 0 && showAll) Text("…and ${report.more} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (report.items.size > 12) {
+                OutlinedButton(onClick = { showAll = !showAll }, modifier = Modifier.padding(top = 6.dp)) {
+                    Text(if (showAll) "Show fewer" else "Show all ${report.items.size + report.more}")
+                }
             }
         }
     }

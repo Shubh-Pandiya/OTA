@@ -339,6 +339,18 @@ interface OrderCloudApi {
 
     suspend fun fetchRecord(table: String, id: String, ids: Collection<Pair<String, String>>): List<CloudVersion> =
         throw UnsupportedOperationException("fetchRecord")
+
+    /**
+     * The sync health check's compact snapshot of [table]: every live row's id and revision (-1 when
+     * [withRev] is false, use the client edit stamp), read in id pages.
+     */
+    suspend fun stamps(table: String, withRev: Boolean): Map<String, Long> = throw UnsupportedOperationException("stamps")
+
+    /** [columns] of the live rows of [table] among [ids] (to download missing or outdated rows again). */
+    suspend fun rowsById(table: String, columns: String, ids: Collection<String>): List<JSONObject> = throw UnsupportedOperationException("rowsById")
+
+    /** Which of [ids] were deleted (have a tombstone in ota_deletions). */
+    suspend fun tombstoned(ids: Collection<String>): Set<String> = throw UnsupportedOperationException("tombstoned")
 }
 
 /**
@@ -631,7 +643,49 @@ class PostgrestOrderApi(private val client: PostgrestClient) : OrderCloudApi {
         return out
     }
 
+    override suspend fun stamps(table: String, withRev: Boolean): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        var after: String? = null
+        var pages = 0
+        while (pages++ < STAMP_MAX_PAGES) {
+            val columns = if (withRev) "id,rev" else "id,client_updated_at,updated_at"
+            val path = "$table?select=$columns&deleted=is.false&order=id.asc&limit=${DeltaPull.PAGE_SIZE}" +
+                (after?.let { "&id=gt.$it" } ?: "")
+            val page = JSONArray(client.call("GET", path))
+            for (i in 0 until page.length()) page.getJSONObject(i).let {
+                out[it.getString("id")] = when {
+                    withRev -> it.getLong("rev")
+                    it.isNull("client_updated_at") -> SyncTime.toMillis(it.getString("updated_at"))
+                    else -> it.getLong("client_updated_at")
+                }
+            }
+            if (page.length() == 0) return out
+            after = page.getJSONObject(page.length() - 1).getString("id")
+        }
+        throw CloudException("Health check could not finish reading $table", 200)
+    }
+
+    override suspend fun rowsById(table: String, columns: String, ids: Collection<String>): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        for (chunk in ids.distinct().chunked(100)) {
+            val array = JSONArray(client.call("GET", "$table?select=$columns&deleted=is.false&id=in.(${chunk.joinToString(",")})"))
+            for (i in 0 until array.length()) out += array.getJSONObject(i)
+        }
+        return out
+    }
+
+    override suspend fun tombstoned(ids: Collection<String>): Set<String> {
+        val out = HashSet<String>()
+        for (chunk in ids.distinct().chunked(100)) {
+            val array = JSONArray(client.call("GET", "ota_deletions?select=id&id=in.(${chunk.joinToString(",")})"))
+            for (i in 0 until array.length()) out += array.getJSONObject(i).getString("id")
+        }
+        return out
+    }
+
     private companion object {
+        /** 1000 pages of 1000 ids: far more rows than a free-tier table holds. */
+        const val STAMP_MAX_PAGES = 1000
         const val ORDER_LIMIT_CODE = "ORDER_LIMIT_REACHED"
         const val ADVICE_LIMIT_CODE = "ADVICE_LIMIT_REACHED"
     }

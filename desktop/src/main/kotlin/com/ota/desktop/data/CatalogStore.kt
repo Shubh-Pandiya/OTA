@@ -121,6 +121,14 @@ class CatalogStore(private val db: Db, private val onChange: () -> Unit = {}) {
         }
     }.also { if (it > 0) changed() }
 
+    fun restoreMissing(type: PartyType, rows: List<RemoteParty>): Set<String> = db.tx { c ->
+        c.update("lock table ${type.table}, pending_deletions in share row exclusive mode")
+        val queued = Deletions.queued(c, rows.map { it.party.id }).mapTo(HashSet()) { it.id }
+        rows.filterTo(ArrayList()) {
+            !it.deleted && it.party.id !in queued && meta(c, type, it.party.id) == null && writeRemote(c, type, it)
+        }.mapTo(HashSet()) { it.party.id }
+    }.also { if (it.isNotEmpty()) changed() }
+
     fun applyPushResult(type: PartyType, sent: List<PendingParty>, returned: List<RemoteParty>): Int = db.tx { c ->
         val sentAt = sent.associate { it.party.id to it.updatedAt }
         returned.count { remote ->

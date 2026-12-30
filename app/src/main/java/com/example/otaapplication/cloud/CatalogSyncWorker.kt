@@ -14,12 +14,17 @@ import java.util.concurrent.TimeUnit
 /** Background catalog sync, every 15 minutes (Android's minimum) while signed in and online. */
 class CatalogSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result =
-        if (com.example.otaapplication.migration.AppMove.isMovedOut(applicationContext)) Result.success() else when (CloudSync.get(applicationContext).syncNow()) {
+    override suspend fun doWork(): Result {
+        if (com.example.otaapplication.migration.AppMove.isMovedOut(applicationContext)) return Result.success()
+        val cloud = CloudSync.get(applicationContext)
+        // About monthly: compare this phone's records with the cloud's (see SyncHealth).
+        cloud.healthCheckIfDue()
+        return when (cloud.syncNow()) {
             SyncOutcome.OFFLINE, SyncOutcome.FAILED ->
                 if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.success()
             SyncOutcome.SUCCESS, SyncOutcome.SKIPPED, SyncOutcome.SIGNED_OUT -> Result.success()
         }
+    }
 
     companion object {
         const val UNIQUE_NAME = "catalog-sync"

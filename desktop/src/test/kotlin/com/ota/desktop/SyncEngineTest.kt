@@ -644,4 +644,117 @@ class SyncEngineTest {
         assertNull(engine.sync().error)
         assertTrue(cloud.requests.any { it.contains("rpc/ota_cloud_status") }, "an upload reads storage use again")
     }
+
+    private fun settledGroup(no: String): Triple<String, String, String> {
+        val o = numbered(order())
+        orders.attachBill(listOf(o.id), "S-$no", BillDetails(amount = 1000.0))
+        val bill = orders.billsForOrder(o.id).single()
+        val advice = payments.save(
+            com.example.otaapplication.data.AdviceDraft(
+                payDate = day, buyer = "Ram Traders", supplier = "Shiv Mills", mode = com.example.otaapplication.data.PaymentMode.ONLINE, reference = "",
+                balanceAmount = null, balanceSide = null, remarks = "", lines = listOf(bill.id to com.example.otaapplication.data.LineAmounts(paid = 1000.0))
+            ),
+            no
+        )
+        return Triple(o.id, bill.id, advice.id)
+    }
+
+    @Test
+    fun healthCheckRestoresMissingRecordsButDoesNotOverwriteOrDelete() = runBlocking {
+        val buyer = catalog.save(com.example.otaapplication.data.Party(type = com.example.otaapplication.data.PartyType.BUYER, name = "Ram Traders"))
+        val lost = numbered(order())
+        val stale = numbered(order())
+        val deletedElsewhere = numbered(order())
+        val editedHere = numbered(order())
+        assertNull(engine.sync().error)
+        assertNull(engine.sync().error)
+        val longAgo = Instant.now().minusSeconds(3600)
+
+        // The cloud lost an open order and a buyer; a phone's order and an edit never reached this laptop
+        // (written behind its pull cursor); another order was deleted elsewhere but its tombstone was missed here.
+        cloud.table("orders").remove(lost.id)
+        cloud.table("buyers").remove(buyer.id)
+        cloud.put("orders", cloudOrder("44444444-4444-4444-8444-444444444444", "26270099"), at = longAgo)
+        cloud.put("orders", cloudOrder(stale.id, stale.orderNo).put("buyer", "Changed on a phone"), at = longAgo)
+        cloud.table("orders").remove(deletedElsewhere.id)
+        cloud.table("ota_deletions")[deletedElsewhere.id] = JSONObject().put("id", deletedElsewhere.id).put("tbl", "orders")
+            .put("client_updated_at", System.currentTimeMillis()).put("updated_at", cloud.now()).put("rev", 9999)
+        kv["cursor.ota_deletions"] = cloud.now().replace(Regex("^\\d{4}"), "2999")
+        // Changed in the cloud and here: the edit here is never overwritten.
+        cloud.put("orders", cloudOrder(editedHere.id, editedHere.orderNo).put("buyer", "Phone edit"), at = longAgo)
+        orders.update(editedHere.id, order(buyer = "Laptop edit"))
+
+        assertTrue(engine.healthDue())
+        val report = engine.healthCheck()!!
+        assertNull(report.error)
+        fun kind(id: String) = report.items.filter { it.id == id }.map { it.kind }
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.UPLOADED), kind(lost.id))
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.MISSING_IN_CLOUD), kind(buyer.id))
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.DOWNLOADED), kind("44444444-4444-4444-8444-444444444444"))
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.DIFFERENT), kind(stale.id))
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.DELETED_ELSEWHERE), kind(deletedElsewhere.id))
+        assertEquals(listOf(com.example.otaapplication.cloud.HealthKind.DIFFERENT), kind(editedHere.id))
+        assertTrue(report.items.any { it.label == "26270099" })
+
+        assertNotNull(cloud.table("orders")[lost.id], "uploaded again")
+        assertNull(cloud.table("buyers")[buyer.id], "catalog records have no compare-and-create RPC")
+        assertNotNull(orders.get("44444444-4444-4444-8444-444444444444"))
+        assertEquals("Ram Traders", orders.get(stale.id)!!.data.buyer)
+        assertNotNull(orders.get(deletedElsewhere.id), "nothing is deleted by the check")
+        assertNull(cloud.table("orders")[deletedElsewhere.id], "a deleted record is never sent back up")
+        assertEquals("Laptop edit", orders.get(editedHere.id)!!.data.buyer)
+        assertEquals(report, engine.status.value.health)
+        assertTrue(!engine.healthDue(), "monthly")
+
+        // Kept per data set across restarts; the next check finds only what still needs a look.
+        val restarted = SyncEngine(db, kv, auth, PostgrestClient(config, auth), catalog, orders, payments, Numbers(db, kv) { day })
+        assertEquals(report.summary(), restarted.status.value.health!!.summary())
+        val again = engine.healthCheck()!!
+        assertEquals(0, again.uploaded)
+        assertEquals(0, again.downloaded)
+        assertTrue(again.items.any { it.id == deletedElsewhere.id })
+    }
+
+    @Test
+    fun healthCheckExpectsArchivedSettledRecordsToLeaveTheCloud() = runBlocking {
+        settledGroup("26270001")
+        assertNull(engine.sync(maintenance = true).error)
+        assertTrue(cloud.table("orders").isEmpty())
+        val clean = engine.healthCheck()!!
+        assertTrue(clean.items.isEmpty(), clean.items.toString())
+        assertEquals(5, clean.cleanedUp)
+        assertEquals(0, clean.needsLook)
+
+        // Settled but never archived here, yet gone from the cloud: listed, not uploaded (only open records are).
+        val (o, b, a) = settledGroup("26270002")
+        assertNull(engine.sync().error)
+        listOf("orders" to o, "bills" to b, "payment_advices" to a).forEach { (t, id) -> cloud.table(t).remove(id) }
+        cloud.table("order_bills").clear(); cloud.table("advice_lines").clear()
+        val report = engine.healthCheck()!!
+        assertEquals(5, report.items.size)
+        assertTrue(report.items.all { it.kind == com.example.otaapplication.cloud.HealthKind.LOCAL_ONLY })
+        assertTrue(cloud.table("orders").isEmpty())
+    }
+
+    @Test
+    fun healthCheckOfTheTestLoginOnlyReadsTestTables() = runBlocking {
+        numbered(order())
+        assertNull(engine.sync().error)
+        auth.signIn("testuser1@ota.com", "x")
+        engine.adoptDataMode("testuser1@ota.com")
+        assertNull(engine.status.value.health)
+        assertNull(engine.sync().error)
+        cloud.put("test_orders", cloudOrder("33333333-3333-4333-8333-333333333333", "T26279001"), at = Instant.now().minusSeconds(3600))
+        cloud.requests.clear()
+        val report = engine.healthCheck()!!
+        assertNull(report.error)
+        assertEquals(listOf("33333333-3333-4333-8333-333333333333"), report.items.map { it.id })
+        val tables = cloud.requests.filter { it.startsWith("GET /rest/v1/") }.map { it.removePrefix("GET /rest/v1/").substringBefore('?') }.toSet()
+        assertTrue(tables.none { it in setOf("orders", "bills", "buyers", "suppliers", "payment_advices", "order_bills", "advice_lines") }, tables.toString())
+        assertEquals(1, cloud.table("orders").size, "real cloud rows untouched")
+
+        auth.signIn("shubham@ota.com", "x")
+        engine.adoptDataMode("shubham@ota.com")
+        assertNull(engine.status.value.health, "each data set has its own report")
+    }
 }

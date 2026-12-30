@@ -165,10 +165,9 @@ class AppContext internal constructor(
     }
 
     suspend fun signIn(email: String, password: String) {
-        val session = auth.signIn(email, password)
+        engine.signIn(email, password)
         lock.unlocked()
         // Real and test data sit side by side; this only picks which one the screens and sync use.
-        engine.adoptDataMode(session.email)
         _revision.update { it + 1 }
         runCatching { engine.refreshStaff() }
         _staff.value = engine.cachedStaff()
@@ -183,7 +182,7 @@ class AppContext internal constructor(
     }
 
     suspend fun signOut() {
-        auth.signOut()
+        engine.signOut()
         engine.clearStaff()
         _staff.value = null
     }

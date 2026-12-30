@@ -58,6 +58,7 @@ class CloudSettings(private val config: SupabaseConfig, private val auth: Supaba
 /**
  * Background sync: right away on start, shortly after local edits, and every [every]. Maintenance
  * (archive + purge; admins, or the test login on its test data) runs on the first round and then every [maintenanceEvery].
+ * The sync health check runs before a round when it is due (about monthly).
  */
 class SyncScheduler(
     private val engine: SyncEngine,
@@ -75,6 +76,8 @@ class SyncScheduler(
             while (true) {
                 val maintenance = first || engine.maintenanceDue(maintenanceEvery.toMillis())
                 first = false
+                // About monthly: compare this laptop's records with the cloud's (see SyncHealth).
+                if (engine.healthDue()) engine.healthCheck(force = false)
                 engine.sync(maintenance)
                 select {
                     wake.onReceive { }

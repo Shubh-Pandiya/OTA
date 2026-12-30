@@ -21,6 +21,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import com.example.otaapplication.cloud.CloudUsage
+import com.example.otaapplication.cloud.HealthItem
+import com.example.otaapplication.cloud.HealthKind
+import com.example.otaapplication.cloud.HealthReport
 import com.example.otaapplication.weather.Place
 import com.example.otaapplication.weather.WeatherNow
 import com.ota.desktop.data.BillFilter
@@ -69,6 +72,10 @@ fun main(args: Array<String>) {
         this["sync.last"] = System.currentTimeMillis().minus(4 * 60_000).toString()
         this["maintenance.last"] = System.currentTimeMillis().minus(3 * 3_600_000).toString()
         this["maintenance.summary"] = "Archived 38 rows, purged 21 settled orders and 9 advices"
+        this["health.report"] = HealthReport(System.currentTimeMillis() - 120_000, checked = 729, cleanedUp = 38, items = listOf(
+            HealthItem(HealthKind.DIFFERENT, "orders", "demo-order", "26270012"),
+            HealthItem(HealthKind.DOWNLOADED, "bills", "demo-bill", "DEMO-17")
+        )).toJson()
         this["cloud.usage"] = CloudUsage(61L * 1_048_576, 500, 80, 12.2).toJson()
         // A fixed city with a fresh forecast, so Home renders the weather without the network.
         val surat = Place("Surat, Gujarat", 21.17, 72.83)

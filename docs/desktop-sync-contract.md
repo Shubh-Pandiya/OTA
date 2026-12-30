@@ -406,6 +406,21 @@ The desktop keeps every row in its own PostgreSQL (Flyway migrations in
 parties and the claim columns, and resets the bill and advice-line pull cursors so the next sync
 pulls those columns for rows it already had.
 
+### Sync health check
+
+Each phone and desktop compares its own orders, bills, payment advices, their links and lines,
+and catalog with the signed-in cloud data set about once a month. Sync status also runs the
+check on demand and shows the last local report. The check pages through identities and revision
+stamps (client edit timestamps for the catalog); only missing rows need a full download.
+
+The check never deletes a row or overwrites a version difference. Missing local copies are
+inserted only if still absent, with no pending deletion. A missing open order, bill, advice or
+related row can be restored to the cloud using the existing compare-and-write RPC with base
+revision zero, which rejects a concurrent insert or tombstone. Catalog entries missing in the
+cloud are reported because they do not have that guard. Settled rows with an archive receipt
+are expected to leave the cloud; phones do not have those receipts and treat absent settled
+rows as possibly cleaned up. The check changes no sync cursor or cloud schema.
+
 ### Updating the desktop app
 
 From 1.3.0 the app updates itself from GitHub Releases. See the README for the details. The parts

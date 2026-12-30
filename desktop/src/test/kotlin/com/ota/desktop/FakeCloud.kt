@@ -94,7 +94,7 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
 
     /** What the zz_ota_edit_revision trigger does on every insert or update. */
     private fun stamp(name: String, row: JSONObject) {
-        if (revisions && name in revised) row.put("rev", ++revSeq).put("updated_by", userId)
+        if (revisions && name.removePrefix("test_") in revised) row.put("rev", ++revSeq).put("updated_by", userId)
     }
 
     /** What ota_record_deletion does: unless the row was edited after [at], it goes with its children and a tombstone stays. */
@@ -203,6 +203,7 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
         }
         if (params["order"] == "id.asc") rows = rows.sortedBy { it.getString("id") }
         for ((column, f) in params) when {
+            column == "deleted" && f == "is.false" -> rows = rows.filterNot { it.optBoolean("deleted") }
             f.startsWith("gt.") && column == "id" -> { val id = f.removePrefix("gt."); rows = rows.filter { it.getString("id") > id } }
             f.startsWith("eq.") -> { val v = f.removePrefix("eq."); rows = rows.filter { it.optString(column) == v } }
             f.startsWith("in.(") -> { val vs = f.removePrefix("in.(").removeSuffix(")").split(',').toSet(); rows = rows.filter { it.optString(column) in vs } }
