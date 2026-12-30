@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.30
+- Saving a new order, bill or payment advice that looks like one already entered now shows a warning first: same parties, date and items or amount, or the same bill number, cheque or transaction number.
+- Choose Open existing to check it, Save anyway to keep both, or Cancel. Nothing is blocked or changed, and separate parties never count as the same.
+
 2.0.29
 - Scan bills with an in-app camera that uses low-light options on supported phones. Pick bill and payment photos without leaving the app when the embedded picker is available.
 - On tablets and unfolded phones, keep the list visible while viewing an order, party, bill or payment advice.
