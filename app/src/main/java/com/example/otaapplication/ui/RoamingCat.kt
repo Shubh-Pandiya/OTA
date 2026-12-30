@@ -1,3 +1,4 @@
+// The phone 2.0.32 cat is kept at git tag cat-design-2.0.32: restore RoamingCat.kt and FestiveProps.kt from it to go back.
 package com.example.otaapplication.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -187,25 +188,27 @@ class CatState {
 private const val UNITS_W = 64f
 private const val UNITS_CAT_H = 44f
 private const val UNITS_JUMP = 24f
-private val BODY = Color(0xFFF2A45D)
-private val BODY_FAR = Color(0xFFD58950)
-private val STRIPE = Color(0xFFB96837)
-private val CREAM = Color(0xFFFFF3E2)
-private val CREAM_SHADE = Color(0xFFF0D1AF)
-private val OUTLINE = Color(0xFF99582F)
-private val EYE = Color(0xFF34231F)
-private val IRIS = Color(0xFF88672E)
-private val PINK = Color(0xFFECA19E)
-private val MOUTH = Color(0xFF7A3328)
+private val BODY = Color(0xFFF09A4C)
+private val BODY_FAR = Color(0xFFD7803D)
+private val STRIPE = Color(0xFFBA5C27)
+private val CREAM = Color(0xFFFFF2E0)
+private val CREAM_SHADE = Color(0xFFF1D2AE)
+private val OUTLINE = Color(0xFF8C4C27)
+private val EYE = Color(0xFF231816)
+private val EYE_GLOW = Color(0xFF4E3832)
+private val PINK = Color(0xFFF29C9C)
+private val NOSE = Color(0xFFE5737D)
+private val MOUTH = Color(0xFF6E2E25)
 private val HEART = Color(0xFFE8617D)
-private val WHISKER = Color(0xAD784C38)
-private val FUR_TOP = Color(0xFFFFCB87)
-private val FUR_BOTTOM = Color(0xFFDD8646)
+private val WHISKER = Color(0x99784C38)
+private val FUR_TOP = Color(0xFFFFC27E)
+private val FUR_BOTTOM = Color(0xFFDE823A)
 private val SHADOW = Brush.radialGradient(
     listOf(Color(0x337D5236), Color.Transparent), center = Offset(0.5f, 0.5f), radius = 0.5f
 )
-internal val CAT_EYE_NEAR = Offset(-3.3f, -2f)
-internal val CAT_EYE_FAR = Offset(6.1f, -2.6f)
+internal val CAT_EYE_NEAR = Offset(-5.6f, 0.3f)
+internal val CAT_EYE_FAR = Offset(5.6f, 0.3f)
+private const val SLEEP_HEAD_SCALE = 0.86f
 /** Outline width beyond each shape, in units. */
 private const val EDGE = 0.75f
 private val PERK_LINES = listOf("Meow!", "Mew!", "Mrrp!", "Meow!")
@@ -589,8 +592,8 @@ private fun DrawScope.drawCat(s: CatState, motif: FestiveMotif?) {
     val hopUnits = s.hop / u
     // Shadow stays on the ground and shrinks as the cat jumps.
     val airborne = (hopUnits / UNITS_JUMP).coerceIn(0f, 1f)
-    val shadowW = 53f * (1f - airborne * 0.35f)
-    translate((32f - shadowW / 2f) * u, (ground - 6.5f) * u) {
+    val shadowW = 50f * (1f - airborne * 0.35f)
+    translate((31f - shadowW / 2f) * u, (ground - 6.5f) * u) {
         scale(shadowW * u, 7f * u, pivot = Offset.Zero) {
             drawOval(SHADOW, size = Size(1f, 1f), alpha = 1f - airborne * 0.55f)
         }
@@ -601,39 +604,50 @@ private fun DrawScope.drawCat(s: CatState, motif: FestiveMotif?) {
             scale(u, u, pivot = Offset.Zero) {
                 // A soft squash when settling into a new pose.
                 scale(1f + 0.03f * s.settle, 1f - 0.05f * s.settle, pivot = Offset(32f, 44f)) {
-                    val anchors = motif?.let { anchors(s) }
+                    val head = headOf(s)
+                    val anchors = motif?.let { anchors(s, head) }
                     if (anchors != null) festiveBehind(motif, anchors, s.clock)
                     // Outlines first, then fills: one clean silhouette with no lines inside it.
                     for (outline in booleanArrayOf(true, false)) {
                         when (s.pose) {
-                            CatPose.WALK, CatPose.STAND -> standing(outline, s, airborne)
-                            CatPose.SIT -> sitting(outline, s, groom = false)
-                            CatPose.GROOM -> sitting(outline, s, groom = true)
-                            CatPose.SLEEP -> sleeping(outline, s)
+                            CatPose.WALK, CatPose.STAND -> standing(outline, s, airborne, head)
+                            CatPose.SIT, CatPose.GROOM -> sitting(outline, s, head)
+                            CatPose.SLEEP -> sleeping(outline, s, head)
                         }
                     }
                     if (anchors != null) festiveFront(motif, anchors, s.clock)
-                    if (s.purr > 0f) hearts(s, anchors?.head ?: headOf(s))
+                    if (s.purr > 0f) hearts(s, head)
                 }
             }
         }
     }
 }
 
-private fun headOf(s: CatState): Offset = anchors(s).head
+private fun CatState.walkBob() = if (pose == CatPose.WALK) sin(stride * 2f) * 0.6f else 0f
 
-/** Matches the head and body positions used by [standing], [sitting] and [sleeping]. */
-private fun anchors(s: CatState): CatAnchors = when (s.pose) {
-    CatPose.WALK, CatPose.STAND -> {
-        val bob = if (s.pose == CatPose.WALK) sin(s.stride * 2) * 0.7f else 0f
-        CatAnchors(Offset(50f, 16.5f + bob), Offset(29.5f, 27f + bob), 55f, 170f, Offset(60f, 44f), Offset(20f, 22f + bob))
-    }
-    CatPose.SIT -> CatAnchors(Offset(40f, 12.5f), Offset(27f, 34f), 30f, 150f, Offset(51.5f, 44f), Offset(22f, 28f))
-    CatPose.GROOM -> CatAnchors(groomHead(s), Offset(27f, 34f), 30f, 150f, Offset(51.5f, 44f), Offset(22f, 28f))
-    CatPose.SLEEP -> CatAnchors(Offset(48f, 34.5f), Offset(30f, 36f), 105f, 215f, Offset(66f, 44f), Offset(18f, 30f))
+/** The face turns a little towards the nose while standing or walking. */
+private fun CatState.gaze() = if (pose == CatPose.WALK || pose == CatPose.STAND) 1.4f else 0f
+
+/** Centre of the head, in drawing units, for the pose being drawn. */
+private fun headOf(s: CatState): Offset = when (s.pose) {
+    CatPose.WALK, CatPose.STAND -> Offset(45f, 18.5f + s.walkBob())
+    CatPose.SIT -> Offset(33f, 17.5f)
+    CatPose.GROOM -> Offset(33.5f, 18f + sin(s.clock * 7f) * 0.6f)
+    CatPose.SLEEP -> Offset(46f, 32.5f)
 }
 
-private fun groomHead(s: CatState) = Offset(41f, 13.5f + sin(s.clock * 7f) * 0.6f)
+/** Where festival props attach; matches [standing], [sitting] and [sleeping]. */
+private fun anchors(s: CatState, head: Offset): CatAnchors {
+    val face = head + Offset(s.gaze(), 0f)
+    return when (s.pose) {
+        CatPose.WALK, CatPose.STAND -> {
+            val bob = s.walkBob()
+            CatAnchors(face, Offset(26f, 31f + bob), 35f, 145f, Offset(61f, 44f), Offset(18f, 26f + bob))
+        }
+        CatPose.SIT, CatPose.GROOM -> CatAnchors(face, Offset(29f, 34f), 35f, 145f, Offset(50f, 44f), Offset(21f, 28f))
+        CatPose.SLEEP -> CatAnchors(face, Offset(27f, 36f), 115f, 205f, Offset(61f, 44f), Offset(17f, 30f))
+    }
+}
 
 // Shapes that draw either their outline (a little larger, in the outline colour) or their fill.
 private fun DrawScope.blob(o: Boolean, c: Color, topLeft: Offset, size: Size) {
@@ -662,11 +676,12 @@ private fun DrawScope.patch(o: Boolean, c: Color, p: Path) {
     if (o) drawPath(p, OUTLINE, style = Stroke(2 * EDGE, join = StrokeJoin.Round)) else drawPath(p, c)
 }
 
+/** A small round cream paw with two toe lines. */
 private fun DrawScope.paw(o: Boolean, at: Offset, far: Boolean = false) {
-    blob(o, if (far) CREAM_SHADE else CREAM, at - Offset(2.6f, 1.7f), Size(5.5f, 2.9f))
+    blob(o, if (far) CREAM_SHADE else CREAM, at - Offset(3.1f, 2.1f), Size(6.2f, 4f))
     if (!o && !far) {
-        for (x in floatArrayOf(0.2f, 1.35f)) {
-            drawLine(CREAM_SHADE, at + Offset(x, 0.3f), at + Offset(x, 1.1f), strokeWidth = 0.5f, cap = StrokeCap.Round)
+        for (x in floatArrayOf(-0.9f, 0.9f)) {
+            drawLine(CREAM_SHADE, at + Offset(x, 0f), at + Offset(x, 1.4f), strokeWidth = 0.55f, cap = StrokeCap.Round)
         }
     }
 }
@@ -680,106 +695,101 @@ private fun DrawScope.tabbyStripe(x: Float, y: Float, length: Float, lean: Float
     }, STRIPE)
 }
 
-private fun DrawScope.standing(o: Boolean, s: CatState, airborne: Float) {
+/** The fluffy cream chest under the chin, with a tufted lower edge. */
+private fun DrawScope.ruff(top: Offset, w: Float, h: Float) {
+    val tufts = 4
+    drawPath(Path().apply {
+        moveTo(top.x - w / 2, top.y)
+        lineTo(top.x + w / 2, top.y)
+        lineTo(top.x + w * 0.44f, top.y + h * 0.75f)
+        for (i in 0 until tufts) {
+            val x0 = top.x + w * 0.44f - i * w * 0.88f / tufts
+            val x1 = x0 - w * 0.88f / tufts
+            quadraticTo((x0 + x1) / 2, top.y + h * (if (i == 1 || i == 2) 1.1f else 1f), x1, top.y + h * 0.78f)
+        }
+        close()
+    }, Brush.verticalGradient(listOf(CREAM, CREAM_SHADE), startY = top.y, endY = top.y + h))
+}
+
+private fun DrawScope.standing(o: Boolean, s: CatState, airborne: Float, h: Offset) {
     val walking = s.pose == CatPose.WALK
-    val bob = if (walking) sin(s.stride * 2) * 0.7f else 0f
+    val bob = s.walkBob()
     val breath = if (walking) 0f else sin(s.clock * 2.2f) * 0.3f
-    val legTop = 31f + bob
+    val legTop = 34f + bob
     fun foot(x: Float, phase: Float): Offset {
-        if (!walking) return Offset(x + (if (x > 30f) 3.2f else 4.8f) * airborne, 42f - 6.3f * airborne)
+        // Paws tuck up mid-jump.
+        if (!walking) return Offset(x + (if (x > 30f) 3f else 4.2f) * airborne, 42f - 5f * airborne)
         val a = s.stride + phase
-        return Offset(x + sin(a) * 4.8f, 42f - max(0f, cos(a)) * 2.6f)
+        return Offset(x + sin(a) * 3.6f, 42f - max(0f, cos(a)) * 2.2f)
     }
     val pi = PI.toFloat()
     // Far legs first, a shade darker, then the body, then the near legs.
-    for ((x, phase) in listOf(21f to pi * 0.8f, 41f to pi * 1.8f)) {
+    for ((x, phase) in listOf(17f to pi * 0.8f, 35f to pi * 1.8f)) {
         val f = foot(x, phase)
-        limb(o, BODY_FAR, Offset(x, legTop), f - Offset(0f, 0.9f), w = 3.9f)
+        limb(o, BODY_FAR, Offset(x, legTop), f - Offset(0f, 0.9f), w = 4f)
         paw(o, f, far = true)
     }
-    tail(o, Offset(13f, 25f + bob), s.clock * if (walking) 3.2f else 1.8f, puff = 1f + s.perk * 0.25f)
-    furOval(o, Offset(11f, 18.5f + bob - breath), Size(37f, 17.5f + breath))
+    tail(o, Offset(12f, 29f + bob), s.clock * if (walking) 3.2f else 1.8f, puff = 1f + s.perk * 0.25f)
+    furOval(o, Offset(9f, 22.5f + bob - breath), Size(33f, 15.5f + breath))
     if (!o) {
-        drawOval(CREAM_SHADE, Offset(23f, 29f + bob), Size(19f, 5.6f))
-        for (i in 0..2) tabbyStripe(21f + i * 6f, 20.5f + bob - breath, 5.3f + i * 0.5f)
+        drawOval(CREAM_SHADE, Offset(20f, 32.5f + bob), Size(17f, 4.6f))
+        for (i in 0..2) tabbyStripe(16f + i * 5.5f, 23.4f + bob - breath, 5f + i * 0.4f)
     }
-    for ((x, phase) in listOf(25f to 0f, 45f to pi)) {
+    for ((x, phase) in listOf(21f to 0f, 39f to pi)) {
         val f = foot(x, phase)
         val shoulder = Offset(x, legTop)
-        if (x < 30f) furOval(o, shoulder - Offset(4.5f, 4f), Size(8.5f, 9.5f))
+        if (x < 30f) furOval(o, shoulder - Offset(4.5f, 5.5f), Size(9f, 10f))
         limb(o, if (x > 30f) CREAM_SHADE else BODY, shoulder, f - Offset(0f, 1.1f))
         paw(o, f)
     }
-    head(o, s, Offset(50f, 16.5f + bob))
+    if (!o) ruff(h + Offset(s.gaze() - 1f, 7.5f), 11f, 6.5f)
+    head(o, s, h)
 }
 
-private fun DrawScope.sitting(o: Boolean, s: CatState, groom: Boolean) {
+private fun DrawScope.sitting(o: Boolean, s: CatState, h: Offset) {
     val breath = sin(s.clock * 2f) * 0.3f
     tailCurl(o, s.clock * if (s.purr > 0f) 2.4f else 1f)
-    val body = Path().apply {
-        moveTo(42f, 17f - breath)
-        cubicTo(48f, 23f, 46f, 36f, 43f, 40f)
-        cubicTo(39f, 44f, 19f, 44.4f, 14f, 39.5f)
-        cubicTo(8f, 31f, 20f, 25f, 25f, 24f)
-        cubicTo(29f, 23f, 29f, 18f, 34f, 17f - breath)
-        close()
-    }
-    if (o) patch(true, BODY, body) else drawPath(body, furGradient(18f - breath, 44f))
+    furOval(o, Offset(13.5f, 30f), Size(18f, 14f))
+    furOval(o, Offset(21f, 23f - breath), Size(24f, 21f + breath))
     if (!o) {
-        tabbyStripe(20f, 28.1f, 5.6f, -0.5f)
-        tabbyStripe(25f, 26f, 6.1f, -0.5f)
-        drawPath(Path().apply {
-            moveTo(32f, 20f - breath)
-            cubicTo(35f, 17f, 42f, 18f, 44f, 22f)
-            quadraticTo(46f, 30f, 41f, 34f)
-            lineTo(38.5f, 37f)
-            lineTo(38f, 34f)
-            quadraticTo(34f, 34f, 33f, 30f)
-            lineTo(32f, 31f)
-            quadraticTo(30f, 26f, 32f, 20f - breath)
-            close()
-        }, Brush.verticalGradient(listOf(CREAM, CREAM_SHADE), startY = 22f, endY = 37f))
+        for (i in 0..1) tabbyStripe(17.5f + i * 4.6f, 31.6f - i * 1.2f, 4.6f, -0.8f)
+        ruff(h + Offset(0f, 7.5f), 15f, 11f)
     }
-    limb(o, BODY_FAR, Offset(34f, 34f), Offset(34.5f, 41f))
-    paw(o, Offset(34.8f, 42f), far = true)
-    if (!groom) {
-        limb(o, CREAM_SHADE, Offset(42f, 33f), Offset(42f, 41f))
-        paw(o, Offset(42.4f, 42f))
-        head(o, s, Offset(40f, 12.5f))
-    } else {
-        // One paw up to the mouth, head bobbing as it licks.
-        val h = groomHead(s)
-        head(o, s, h)
-        // The raised paw is in front of the face, so it gets its own outline over the head.
-        if (!o) {
-            val pawAt = h + Offset(5.2f, 8.5f)
-            for (edge in booleanArrayOf(true, false)) {
-                limb(edge, BODY, Offset(41.5f, 32f), pawAt, w = 3.6f)
-                blob(edge, CREAM, pawAt - Offset(2.5f, 2f), Size(5f, 4.5f))
-            }
-            if (sin(s.clock * 7f) > 0f) drawOval(PINK, pawAt - Offset(0.8f, 3.4f), Size(2.4f, 1.9f))
+    limb(o, CREAM_SHADE, Offset(29.5f, 34f), Offset(29.5f, 40.5f), w = 4.2f)
+    paw(o, Offset(29.5f, 42f), far = s.pose == CatPose.GROOM)
+    if (s.pose == CatPose.SIT) {
+        limb(o, CREAM, Offset(37f, 34f), Offset(37f, 40.5f), w = 4.2f)
+        paw(o, Offset(37f, 42f))
+    }
+    head(o, s, h)
+    if (s.pose == CatPose.GROOM && !o) {
+        // One paw up to the mouth, head bobbing as it licks. It is in front of the face, so it gets its own outline.
+        val pawAt = h + Offset(4.2f, 8.6f)
+        for (edge in booleanArrayOf(true, false)) {
+            limb(edge, CREAM, Offset(37f, 36f), pawAt, w = 3.8f)
+            blob(edge, CREAM, pawAt - Offset(2.6f, 2.2f), Size(5.2f, 4.4f))
         }
+        if (sin(s.clock * 7f) > 0f) drawOval(PINK, pawAt - Offset(3.6f, 2.4f), Size(2.2f, 1.7f))
     }
 }
 
-private fun DrawScope.sleeping(o: Boolean, s: CatState) {
+private fun DrawScope.sleeping(o: Boolean, s: CatState, h: Offset) {
     val breathe = 1f + sin(s.clock * 1.7f) * 0.035f
     scale(1f, breathe, pivot = Offset(32f, 44f)) {
-        furOval(o, Offset(9f, 27f), Size(43f, 16f))
-        if (!o) for (i in 0..2) tabbyStripe(19f + i * 6f, 29.5f - i * 0.4f, 5.2f)
+        furOval(o, Offset(9f, 28f), Size(37f, 15.5f))
+        if (!o) for (i in 0..2) tabbyStripe(16f + i * 5.5f, 29.4f - i * 0.3f, 4.8f)
     }
-    val tail = Path().apply { moveTo(12f, 36.5f); cubicTo(17f, 41f, 35f, 42.5f, 43f, 38.6f) }
-    tailFur(o, tail, 5.5f, top = 34f, bottom = 44f)
-    paw(o, Offset(55f, 42f))
-    val h = Offset(48f, 34.5f)
-    scale(1f, 0.82f, pivot = h) { head(o, s, h) }
+    val tail = Path().apply { moveTo(12f, 37f); cubicTo(16f, 42.5f, 33f, 43f, 40f, 39.5f) }
+    tailFur(o, tail, 4.8f, top = 34f, bottom = 44f)
+    paw(o, Offset(53f, 42f))
+    scale(1f, SLEEP_HEAD_SCALE, pivot = h) { head(o, s, h) }
     if (o) return
     // Three Zs drifting up and fading.
     for (i in 0 until 3) {
         val t = ((s.clock * 0.45f) + i / 3f) % 1f
-        val zx = 53f + t * 7f
-        val zy = 26f - t * 20f
-        val zs = 2.2f + t * 2.6f
+        val zx = 56f + t * 4f
+        val zy = 20f - t * 17f
+        val zs = 2f + t * 2.3f
         val z = Path().apply {
             moveTo(zx, zy); lineTo(zx + zs, zy); lineTo(zx, zy + zs); lineTo(zx + zs, zy + zs)
         }
@@ -789,22 +799,22 @@ private fun DrawScope.sleeping(o: Boolean, s: CatState) {
 
 private fun DrawScope.tail(o: Boolean, base: Offset, t: Float, puff: Float) {
     val sway = sin(t)
-    val tip = Offset(base.x - 5.7f + sway * 3.3f, base.y - 17f + cos(t) * 1.5f)
+    val tip = Offset(base.x - 5f + sway * 3f, base.y - 15f + cos(t) * 1.3f)
     val path = Path().apply {
         moveTo(base.x, base.y)
-        cubicTo(base.x - 7f, base.y - 1f, base.x - 9f + sway * 2f, base.y - 9f, tip.x, tip.y)
+        cubicTo(base.x - 6f, base.y - 1f, base.x - 8f + sway * 2f, base.y - 8f, tip.x, tip.y)
     }
-    tailFur(o, path, 5.4f * puff, tip.y - 2f, base.y + 2f)
+    tailFur(o, path, 4.6f * puff, tip.y - 2f, base.y + 2f)
 }
 
 private fun DrawScope.tailCurl(o: Boolean, t: Float) {
-    val flick = sin(t * 1.6f) * 2.2f
+    val flick = sin(t * 1.6f) * 2f
     val path = Path().apply {
-        moveTo(20f, 39.5f)
-        cubicTo(10f, 42.5f, 4.5f, 40f, 5f + flick * 0.4f, 34f)
-        cubicTo(4.5f, 31f, 6.5f + flick, 29.5f, 8.5f + flick, 30.5f)
+        moveTo(21f, 41f)
+        cubicTo(10f, 44.5f, 5f, 40f, 7.5f + flick * 0.4f, 33.5f)
+        cubicTo(8f, 30.5f, 10f + flick, 29.5f, 11.5f + flick, 31f)
     }
-    tailFur(o, path, 5.5f, top = 28f, bottom = 45f)
+    tailFur(o, path, 4.6f, top = 29f, bottom = 45f)
 }
 
 private fun DrawScope.tailFur(o: Boolean, path: Path, width: Float, top: Float, bottom: Float) {
@@ -816,6 +826,24 @@ private fun DrawScope.tailFur(o: Boolean, path: Path, width: Float, top: Float, 
     )
 }
 
+/** A big round kitten face looking out, with fur tufts at the cheeks. */
+private fun facePath() = Path().apply {
+    moveTo(0f, -10.6f)
+    cubicTo(7.5f, -10.6f, 12.6f, -7f, 12.8f, -1.5f)
+    lineTo(14.6f, 1.6f)
+    lineTo(12.3f, 2.4f)
+    lineTo(13.8f, 5.2f)
+    lineTo(10.8f, 5.6f)
+    cubicTo(9.2f, 9.4f, 4.6f, 10.8f, 0f, 10.8f)
+    cubicTo(-4.6f, 10.8f, -9.2f, 9.4f, -10.8f, 5.6f)
+    lineTo(-13.8f, 5.2f)
+    lineTo(-12.3f, 2.4f)
+    lineTo(-14.6f, 1.6f)
+    lineTo(-12.8f, -1.5f)
+    cubicTo(-12.6f, -7f, -7.5f, -10.6f, 0f, -10.6f)
+    close()
+}
+
 private fun DrawScope.head(o: Boolean, s: CatState, c: Offset) = translate(c.x, c.y) {
     val asleep = s.pose == CatPose.SLEEP
     val ears = when {
@@ -823,111 +851,113 @@ private fun DrawScope.head(o: Boolean, s: CatState, c: Offset) = translate(c.x, 
         s.purr > 0f -> -s.purr
         else -> s.perk
     }
-    val spread = max(0f, -ears) * 2.2f
-    val lift = 1.3f * ears
-    ear(o, -1f, -6.9f - spread, -13.8f - lift, BODY)
-    ear(o, 1f, 7.2f + spread - s.twitch * 1.5f, -14f - lift + s.twitch * 0.8f, BODY_FAR)
-    val cheeks = Path().apply {
-        moveTo(-11.5f, -3f)
-        cubicTo(-10.5f, -8.5f, -4.7f, -10.8f, 0.5f, -10.3f)
-        cubicTo(7f, -10.4f, 10.8f, -7.5f, 11.6f, -2.6f)
-        cubicTo(14.1f, 1.5f, 12.5f, 7.4f, 7.3f, 9.2f)
-        cubicTo(3.7f, 10.8f, -2f, 10.6f, -6.9f, 8.7f)
-        quadraticTo(-12.2f, 6.3f, -11.9f, 2.4f)
-        lineTo(-12.9f, 1.6f)
-        quadraticTo(-11.9f, -0.7f, -11.5f, -3f)
-        close()
-    }
+    val spread = max(0f, -ears) * 1.8f
+    val lift = 1.2f * ears
+    ear(o, -1f, spread, lift, 0f)
+    ear(o, 1f, spread, lift, s.twitch)
+    val face = facePath()
     if (o) {
-        patch(true, BODY, cheeks)
+        patch(true, BODY, face)
         return@translate
     }
-    drawPath(cheeks, Brush.radialGradient(0f to FUR_TOP, 0.64f to BODY, 1f to FUR_BOTTOM, center = Offset(0f, -4f), radius = 16f))
-    for (i in -1..1) tabbyStripe(i * 3f, -9.3f, 4.1f - abs(i) * 0.7f, i * -1.05f)
-    for (i in 0..1) {
-        drawPath(Path().apply {
-            moveTo(-11.1f + i * 0.1f, -3.2f + i * 2.4f)
-            quadraticTo(-8.2f, -3f + i * 2.8f, -7f, -0.4f + i * 2.3f)
-            quadraticTo(-10.3f, -1.1f + i * 2.8f, -11.1f + i * 0.1f, -3.2f + i * 2.4f)
-        }, STRIPE)
+    val g = s.gaze()
+    drawPath(face, Brush.radialGradient(0f to FUR_TOP, 0.68f to BODY, 1f to FUR_BOTTOM, center = Offset(g, -3f), radius = 16f))
+    // Tabby marks: three on the forehead, two at each temple.
+    tabbyStripe(g - 3.2f, -9.5f, 3.4f, 0.7f)
+    tabbyStripe(g + 0.05f, -10.5f, 4.4f, 0f)
+    tabbyStripe(g + 3.3f, -9.5f, 3.4f, -0.7f)
+    for (side in floatArrayOf(-1f, 1f)) {
+        for (i in 0..1) {
+            drawLine(STRIPE, Offset(side * 12.6f, -3.6f + i * 2.2f), Offset(side * 9.8f, -3f + i * 2f), strokeWidth = 1.1f, cap = StrokeCap.Round)
+        }
     }
-    drawOval(CREAM_SHADE, Offset(-0.2f, 4.4f), Size(10f, 5f))
-    drawOval(CREAM, Offset(-2.2f, 1.6f), Size(8.9f, 6.1f))
-    drawOval(CREAM, Offset(4.3f, 1.4f), Size(7.5f, 5.9f))
-    if (s.purr > 0f) drawOval(PINK.copy(alpha = 0.64f * s.purr), Offset(-7.3f, 1.5f), Size(4.6f, 2.1f))
+    // Cream muzzle and cheeks.
+    drawOval(CREAM, Offset(g - 6.4f, 1.9f), Size(12.8f, 7.6f))
+    for (side in floatArrayOf(-1f, 1f)) drawOval(CREAM, Offset(g + side * 4.2f - 4f, 3.4f), Size(8f, 5.6f))
+    for (side in floatArrayOf(-1f, 1f)) {
+        drawOval(PINK.copy(alpha = 0.38f + 0.3f * s.purr), Offset(g + side * 8.3f - 1.9f, 3.6f), Size(3.8f, 2.1f))
+    }
 
     val happy = s.purr > 0.3f
     val blink = if (asleep || s.pose == CatPose.GROOM) 1f else s.blink
-    catEye(CAT_EYE_NEAR, 1f, s.perk, blink, happy)
-    catEye(CAT_EYE_FAR, 0.83f, s.perk, blink, happy)
+    for (side in floatArrayOf(-1f, 1f)) {
+        val eye = Offset(g + side * 5.6f, 0.3f)
+        // In the three-quarter view the far eye is a touch smaller.
+        catEye(eye, if (g > 0f && side > 0f) 0.93f else 1f, s.perk, blink, happy)
+        if (!asleep && !happy) {
+            drawPath(Path().apply {
+                moveTo(eye.x - 1.7f, -5.5f); quadraticTo(eye.x, -6.4f, eye.x + 1.7f, -5.7f)
+            }, OUTLINE.copy(alpha = 0.7f), style = Stroke(0.5f, cap = StrokeCap.Round))
+        }
+    }
 
     drawPath(Path().apply {
-        moveTo(2.9f, 1.9f)
-        quadraticTo(4.6f, 1.15f, 6.6f, 1.8f)
-        quadraticTo(6.9f, 2.3f, 5.1f, 3.6f)
-        quadraticTo(4.7f, 4f, 4.3f, 3.5f)
-        quadraticTo(2.5f, 2.7f, 2.9f, 1.9f)
+        moveTo(g - 1.35f, 2.8f)
+        quadraticTo(g, 2.3f, g + 1.35f, 2.8f)
+        quadraticTo(g + 0.9f, 3.9f, g, 4.3f)
+        quadraticTo(g - 0.9f, 3.9f, g - 1.35f, 2.8f)
         close()
-    }, Color(0xFFC87675))
-    drawOval(PINK, Offset(3.5f, 1.9f), Size(2.3f, 0.65f))
-    drawLine(MOUTH, Offset(4.8f, 3.5f), Offset(4.8f, 4.6f), strokeWidth = 0.55f)
+    }, NOSE)
+    drawOval(Color.White.copy(alpha = 0.55f), Offset(g - 0.6f, 2.75f), Size(1f, 0.5f))
     if (s.mouth > 0.05f) {
-        val h = 1.1f + 2.7f * s.mouth
-        drawOval(MOUTH, Offset(2.8f, 4.3f), Size(4.1f, h))
-        drawOval(PINK, Offset(3.65f, 4.3f + h * 0.55f), Size(2.4f, h * 0.4f))
+        val mh = 1.2f + 2.6f * s.mouth
+        drawOval(MOUTH, Offset(g - 1.7f, 4.6f), Size(3.4f, mh))
+        drawOval(PINK, Offset(g - 1.1f, 4.6f + mh * 0.55f), Size(2.2f, mh * 0.4f))
     } else {
         drawPath(Path().apply {
-            moveTo(1.7f, 4.8f); quadraticTo(3.2f, 6.2f, 4.8f, 4.6f)
-            quadraticTo(6f, 5.9f, 7.6f, 4.6f)
-        }, MOUTH, style = Stroke(0.65f, cap = StrokeCap.Round))
+            moveTo(g, 4.3f); lineTo(g, 5f)
+            moveTo(g - 2.5f, 4.6f); quadraticTo(g - 1.25f, 6.3f, g, 5f)
+            quadraticTo(g + 1.25f, 6.3f, g + 2.5f, 4.6f)
+        }, MOUTH, style = Stroke(0.6f, cap = StrokeCap.Round))
     }
-    whiskers(-0.1f, -1f, 10.7f)
-    whiskers(8.35f, 1f, 5.1f)
+    for (side in floatArrayOf(-1f, 1f)) {
+        for (i in 0..1) {
+            drawPath(Path().apply {
+                moveTo(g + side * 6.4f, 5f + i * 1.2f)
+                quadraticTo(g + side * 11f, 4.5f + i * 1.6f, g + side * 15.4f, 3.8f + i * 2.9f)
+            }, WHISKER, style = Stroke(0.45f, cap = StrokeCap.Round))
+        }
+    }
 }
 
-private fun DrawScope.ear(o: Boolean, side: Float, x: Float, y: Float, fur: Color) {
+/** A big rounded ear with a pink inside and two cream fur tufts. */
+private fun DrawScope.ear(o: Boolean, side: Float, spread: Float, lift: Float, flick: Float) {
+    val tip = Offset(side * (10.2f + spread - flick * 1.4f), -16f - lift + flick * 0.8f)
     val shape = Path().apply {
-        moveTo(side * 10.8f, -3.8f)
-        quadraticTo(x + side * 2.6f, y - 0.9f, x, y)
-        quadraticTo(x - side * 3.1f, y + 1.6f, side * 2f, -8.2f)
+        moveTo(side * 3.4f, -9.6f)
+        quadraticTo(side * 6.2f, -14.6f - lift * 0.5f, tip.x, tip.y)
+        quadraticTo(side * 12.9f, -9.5f, side * 12.5f, -3.4f)
         close()
     }
-    patch(o, fur, shape)
-    if (!o) drawPath(Path().apply {
-        moveTo(side * 9f, -6.5f)
-        quadraticTo(x + side * 0.9f, y - 0.1f, x - side * 0.5f, y + 2.2f)
-        quadraticTo(x - side * 1.9f, y + 2.6f, side * 4f, -8.6f)
+    patch(o, BODY, shape)
+    if (o) return
+    drawPath(Path().apply {
+        moveTo(side * 5.4f, -9.2f)
+        quadraticTo(side * 7.2f, -12.8f, tip.x - side * 0.9f, tip.y + 2.4f)
+        quadraticTo(side * 11.3f, -9.4f, side * 11f, -5.4f)
         close()
     }, PINK)
+    for ((from, to) in listOf(Offset(8.2f, -6.8f) to Offset(7.4f, -10.6f), Offset(9.6f, -6.4f) to Offset(9.9f, -10.2f))) {
+        drawLine(CREAM, Offset(side * from.x, from.y), Offset(side * to.x, to.y), strokeWidth = 0.55f, cap = StrokeCap.Round)
+    }
 }
 
+/** A big glossy kitten eye; [blink] 1 is shut, and a purr turns it into a happy arc. */
 private fun DrawScope.catEye(at: Offset, k: Float, perk: Float, blink: Float, happy: Boolean) {
-    val w = (5.6f + perk * 0.6f) * k
-    val h = (6.6f + perk * 1.0f) * k * (1f - blink)
-    if (happy || h < 1.2f) {
+    val w = (6.1f + perk * 0.5f) * k
+    val h = (6.7f + perk * 0.6f) * k * (1f - blink)
+    if (happy || h < 1.3f) {
         drawPath(Path().apply {
-            val y = at.y + 0.5f
-            moveTo(at.x - w * 0.47f, y)
-            quadraticTo(at.x, y + (if (happy) -3.3f else 2.4f) * k, at.x + w * 0.47f, y)
-        }, EYE, style = Stroke(1.05f, cap = StrokeCap.Round))
+            val y = at.y + 0.6f
+            moveTo(at.x - w * 0.42f, y)
+            quadraticTo(at.x, y + (if (happy) -3f else 2.2f) * k, at.x + w * 0.42f, y)
+        }, EYE, style = Stroke(1.1f, cap = StrokeCap.Round))
         return
     }
     drawOval(EYE, at - Offset(w * 0.5f, h * 0.5f), Size(w, h))
-    drawOval(IRIS, at - Offset(w * 0.42f, h * 0.4f), Size(w * 0.84f, h * 0.85f))
-    drawOval(EYE, at - Offset(w * 0.26f, h * 0.43f), Size(w * 0.61f, h * 0.79f))
-    drawCircle(Color.White, radius = min(1.15f * k, h * 0.22f), center = at + Offset(-0.65f * k, -h * 0.19f))
-    if (h > 3.5f) drawCircle(Color(0xFFF9E8C4), radius = 0.42f * k, center = at + Offset(w * 0.23f, h * 0.19f))
-}
-
-private fun DrawScope.whiskers(x: Float, side: Float, length: Float) {
-    for (i in 0..2) {
-        val y = 3.3f + i * 0.95f
-        drawCircle(WHISKER, 0.39f, Offset(x + side * (i % 2) * 0.85f, y))
-        drawPath(Path().apply {
-            moveTo(x + side * 1.25f, y + 0.2f)
-            quadraticTo(x + side * length * 0.58f, y + (i - 1) * 1.35f, x + side * (length - i * 0.7f), y + (i - 1) * 2.1f)
-        }, WHISKER, style = Stroke(0.48f, cap = StrokeCap.Round))
-    }
+    drawOval(EYE_GLOW, at + Offset(-w * 0.3f, h * 0.08f), Size(w * 0.6f, h * 0.36f))
+    drawCircle(Color.White, radius = min(1.45f * k, h * 0.26f), center = at + Offset(w * 0.15f, -h * 0.2f))
+    if (h > 3f) drawCircle(Color.White.copy(alpha = 0.9f), radius = 0.55f * k, center = at + Offset(-w * 0.2f, h * 0.22f))
 }
 
 /** Small hearts rising from a purring cat; one still heart with reduced motion. */

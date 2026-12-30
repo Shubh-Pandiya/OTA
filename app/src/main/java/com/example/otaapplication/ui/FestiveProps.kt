@@ -276,19 +276,19 @@ private fun DrawScope.gandhi(a: CatAnchors) {
     dot(Color(0xFF8D6E63), Offset(a.front.x + 1f, 21f), 0.8f)
     val near = c + CAT_EYE_NEAR
     val far = c + CAT_EYE_FAR
-    for ((eye, radius) in listOf(near to 3.6f, far to 3.15f)) {
-        dot(Color(0x35FFFFFF), eye, radius)
-        ring(frame, eye, radius, 0.65f)
+    for (eye in listOf(near, far)) {
+        dot(Color(0x35FFFFFF), eye, 3.9f)
+        ring(frame, eye, 3.9f, 0.65f)
     }
-    drawPath(shape { moveTo(near.x + 3.5f, near.y); quadraticTo(c.x + 1.6f, c.y - 3.7f, far.x - 3.1f, far.y) }, frame, style = Stroke(0.6f))
-    stick(frame, near - Offset(3.55f, 0.2f), c - Offset(9f, 3.4f), 0.6f)
+    drawPath(shape { moveTo(near.x + 3.9f, near.y); quadraticTo(c.x, c.y - 1.4f, far.x - 3.9f, far.y) }, frame, style = Stroke(0.6f))
+    stick(frame, near - Offset(3.9f, 0.3f), c - Offset(12.6f, 2.6f), 0.6f)
 }
 
 /** Bhai Dooj: a tilak on the forehead and the aarti thali in front. */
 private fun DrawScope.tilakThali(a: CatAnchors) {
     val h = a.head
-    fill(leafPath(Offset(h.x + 2.5f, h.y - 3.4f), -90f, 3.6f, 1.5f), Color(0xFFD32F2F), null)
-    oval(Color.White, Offset(h.x + 2.5f, h.y - 7.6f), 0.9f, 0.6f)
+    fill(leafPath(Offset(h.x, h.y - 3.6f), -90f, 3.4f, 1.5f), Color(0xFFD32F2F), null)
+    oval(Color.White, Offset(h.x, h.y - 7.6f), 0.9f, 0.6f)
     scale(1.35f, pivot = a.front) { thali(Offset(a.front.x + 4f, 42.4f)) }
 }
 
