@@ -22,6 +22,10 @@ import android.text.TextPaint
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Search
+import com.example.otaapplication.data.PhoneSearch
+import com.example.otaapplication.data.SearchKind
+import com.example.otaapplication.ui.GlobalSearchScreen
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -125,6 +129,7 @@ data class OrderHistoryItem(
 
 enum class Screen(val title: String, val tabLabel: String) {
     Home("OTA Business", "Home"),
+    Search("Search", "Search"),
     Insights("Insights", "Insights"),
     OrderEntry("Order Entry", "New order"),
     OrderHistory("Order History", "Orders"),
@@ -139,7 +144,7 @@ private val bottomTabs = listOf(Screen.Home, Screen.OrderEntry, Screen.OrderHist
 
 /** Drawer groups: orders and payments are separate sections. */
 private val drawerGroups = listOf(
-    null to listOf(Screen.Home, Screen.Insights),
+    null to listOf(Screen.Home, Screen.Search, Screen.Insights),
     "Orders" to listOf(Screen.OrderEntry, Screen.OrderHistory),
     "Payments" to listOf(Screen.Bills, Screen.Advices),
     "Manage" to listOf(Screen.Catalog, Screen.SyncSettings)
@@ -147,6 +152,7 @@ private val drawerGroups = listOf(
 
 private val screenIcons = mapOf(
     Screen.Home to Icons.Default.Home,
+    Screen.Search to Icons.Default.Search,
     Screen.Insights to Icons.Default.Insights,
     Screen.OrderEntry to Icons.Default.EditNote,
     Screen.OrderHistory to Icons.Default.History,
@@ -372,6 +378,8 @@ class MainActivity : ComponentActivity() {
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         var currentScreen by rememberSaveable { mutableStateOf(Screen.Home) }
+        var searchQuery by rememberSaveable { mutableStateOf("") }
+        val search = remember { PhoneSearch(OtaDatabase.get(this@MainActivity), localOrders) }
         // A bill or advice tapped on Home, opened once its section is showing.
         var pendingPage by remember { mutableStateOf<PaymentPage?>(null) }
         // Party detail open in Buyers & Suppliers, and an order opened from it (Back returns to the party).
@@ -516,6 +524,13 @@ class MainActivity : ComponentActivity() {
                                 Icon(Icons.Default.Menu, contentDescription = "Menu")
                             }
                         },
+                        actions = {
+                            if (currentScreen != Screen.Search) {
+                                IconButton(onClick = { dismissKeyboard(); navigate(Screen.Search) }) {
+                                    Icon(Icons.Default.Search, contentDescription = "Search")
+                                }
+                            }
+                        },
                         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background
                         )
@@ -556,6 +571,45 @@ class MainActivity : ComponentActivity() {
                     label = "screen"
                 ) { screen ->
                     when (screen) {
+                        Screen.Search -> GlobalSearchScreen(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            revision = remoteOrderChanges to resumed,
+                            load = search::load,
+                            onError = { android.util.Log.e("GlobalSearch", "Could not read local records", it) },
+                            onOpen = { hit ->
+                                dismissKeyboard()
+                                when (hit.kind) {
+                                    SearchKind.ORDER -> scope.launch {
+                                        val order = try {
+                                            withContext(Dispatchers.IO) { orderRepository.order(hit.id) }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: android.database.SQLException) {
+                                            android.util.Log.e("GlobalSearch", "Could not open order", e)
+                                            null
+                                        }
+                                        if (currentScreen == Screen.Search) {
+                                            if (order == null) {
+                                                Toast.makeText(this@MainActivity, "Couldn't open this order.", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                orderFromParty = order
+                                                currentScreen = Screen.OrderHistory
+                                            }
+                                        }
+                                    }
+                                    SearchKind.BILL -> {
+                                        pendingPage = PaymentPage.BillView(hit.id)
+                                        currentScreen = Screen.Bills
+                                    }
+                                    SearchKind.ADVICE -> {
+                                        pendingPage = PaymentPage.AdviceView(hit.id)
+                                        currentScreen = Screen.Advices
+                                    }
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
                         Screen.Home -> HomeScreen(
                             stats = homeStats,
                             cloudStatus = cloudStatus,

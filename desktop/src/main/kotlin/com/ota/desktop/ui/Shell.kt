@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -62,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -79,12 +81,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ota.desktop.AppContext
 import com.ota.desktop.pdf.Marks
+import com.example.otaapplication.data.SearchKind
+import com.example.otaapplication.ui.GlobalSearchScreen
+import com.ota.desktop.data.DesktopSearch
+import com.ota.desktop.db.Db
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
 
 enum class Section(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
+    SEARCH("Search", Icons.Default.Search),
     DASHBOARD("Insights", Icons.Default.DateRange),
     ORDERS("Orders", Icons.Default.ShoppingCart),
     BILLS("Bills", Icons.Default.List),
@@ -173,9 +180,11 @@ fun ago(millis: Long?): String {
 }
 
 @Composable
-fun AppShell(app: AppContext, nav: Navigator = remember { Navigator() }) {
+fun AppShell(app: AppContext, nav: Navigator = remember { Navigator() }, initialSearch: String = "") {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val session by app.auth.session.collectAsState()
+    var searchQuery by rememberSaveable(session?.email) { mutableStateOf(initialSearch) }
     val toast: (String) -> Unit = { msg -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(msg) } }
     CompositionLocalProvider(LocalNav provides nav, LocalToast provides toast) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -189,6 +198,32 @@ fun AppShell(app: AppContext, nav: Navigator = remember { Navigator() }) {
                     Box(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 22.dp)) {
                         when (section) {
                             Section.HOME -> HomeScreen()
+                            Section.SEARCH -> {
+                                val revision by app.revision.collectAsState()
+                                val search = remember(app.db) { DesktopSearch(app.db) }
+                                val email = session?.email
+                                val schema = if (OtaAccounts.isTest(email)) Db.TEST else Db.PRODUCTION
+                                if (email != null && app.db.schema == schema) {
+                                    GlobalSearchScreen(
+                                        query = searchQuery,
+                                        onQueryChange = { searchQuery = it },
+                                        revision = email to revision,
+                                        load = { search.load(schema) },
+                                        onError = { it.printStackTrace() },
+                                        onOpen = { hit ->
+                                            if (app.auth.session.value?.email == email && app.db.schema == schema) {
+                                                when (hit.kind) {
+                                                    SearchKind.ORDER -> nav.go(Section.ORDERS, Target.Order(hit.id))
+                                                    SearchKind.BILL -> nav.go(Section.BILLS, Target.Bill(hit.id))
+                                                    SearchKind.ADVICE -> nav.go(Section.ADVICES, Target.Advice(hit.id))
+                                                }
+                                            }
+                                        }
+                                    )
+                                } else if (email != null) {
+                                    Text("Opening your local records…")
+                                }
+                            }
                             Section.DASHBOARD -> DashboardScreen()
                             Section.ORDERS -> OrdersScreen()
                             Section.BILLS -> BillsScreen()

@@ -12,13 +12,16 @@ import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PaymentMode
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.RemoteRow
+import com.example.otaapplication.data.SearchKind
 import com.ota.desktop.data.AdviceFilter
+import com.ota.desktop.data.DesktopSearch
 import com.ota.desktop.data.LocalSyncTable
 import com.ota.desktop.data.Numbers
 import com.ota.desktop.data.OrderFilter
 import com.ota.desktop.data.OrderStore
 import com.ota.desktop.data.PaymentStore
 import com.ota.desktop.db.Kv
+import com.ota.desktop.db.Db
 import com.ota.desktop.db.one
 import com.ota.desktop.db.update
 import java.time.LocalDate
@@ -53,6 +56,34 @@ class StoresTest {
 
     private var serial = 0
     private fun numbered(data: OrderFormData = order()) = orders.create(data, OrderNumber.formatFy(day, ++serial))
+
+    @Test
+    fun globalSearchReadsOnlyTheCurrentSchemaAndReturnsRecordIds() {
+        val production = numbered(order(buyer = "Production Textiles"))
+        db.schema = Db.TEST
+        val test = orders.create(order(buyer = "Demo Traders"), "T26270001")
+        val bill = orders.saveBill(null, "B/210", BillDetails(billDate = day, amount = 1200.0, lrNo = "LR-18",
+            transport = "Demo Carrier", buyer = "Demo Traders", supplier = "Shiv Mills"), listOf(test.id))
+        val advice = payments.save(AdviceDraft(payDate = day, buyer = "Demo Traders", supplier = "Shiv Mills",
+            mode = PaymentMode.CHEQUE, reference = "CHQ0772", balanceAmount = null, balanceSide = null, remarks = "",
+            lines = listOf(bill.id to LineAmounts(paid = 835.50))), "T26270002")
+        val search = DesktopSearch(db)
+        assertFailsWith<IllegalStateException> { search.load(Db.PRODUCTION) }
+        val testIndex = search.load(Db.TEST)
+        assertTrue(testIndex.find("production").isEmpty())
+        assertEquals(test.id, testIndex.find("cotton").getValue(SearchKind.ORDER).single().id)
+        assertEquals(bill.id, testIndex.find("LR-18 Carrier").getValue(SearchKind.BILL).single().id)
+        assertEquals(advice.id, testIndex.find("0772 835.50").getValue(SearchKind.ADVICE).single().id)
+        payments.delete(advice.id)
+        assertTrue(search.load(Db.TEST).find("0772").isEmpty())
+
+        db.schema = Db.PRODUCTION
+        assertFailsWith<IllegalStateException> { search.load(Db.TEST) }
+        val real = search.load(Db.PRODUCTION)
+        assertEquals(production.id, real.find("production").getValue(SearchKind.ORDER).single().id)
+        assertTrue(real.find("demo traders").isEmpty())
+        assertTrue(real.find("LR-18").isEmpty())
+    }
 
     @Test
     fun ordersKeepTheirFyNumberOrWaitForOne() {

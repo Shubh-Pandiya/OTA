@@ -186,6 +186,11 @@ Staff then open the app, sign in on the first screen, and everything syncs.
 
 ### Orders, bills and order numbers
 
+Use **Search** in the phone's top bar or the desktop sidebar to search orders, bills, and payment
+advices together. Try a number, party name, line particulars, LR (bilty) number, transport company,
+cheque or transaction reference, or amount. Results are grouped by record type; select one to open
+it. Search works offline on records already on the device for the current account's dataset.
+
 - **New order numbers** come from one agency-wide cloud counter per financial year (e.g. `26270001`,
   see [the sync contract](docs/desktop-sync-contract.md#order-numbers)). A number is never reused,
   even after its order is deleted: the counter only moves forward. Orders saved offline wait as

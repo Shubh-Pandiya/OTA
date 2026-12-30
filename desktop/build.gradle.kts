@@ -252,12 +252,12 @@ val copyShared by tasks.registering(Sync::class) {
         include(
             "OrderNumber.kt", "AdviceNumber.kt", "WhatsNew.kt", "Rates.kt", "Units.kt", "OrderFromData.kt", "StatementLayout.kt",
             "data/BuyerStatement.kt",
-            "data/SearchText.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/PaymentHabits.kt", "data/ScanProfile.kt", "data/ScanProfileLocal.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt",
+            "data/SearchText.kt", "data/GlobalSearch.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/PaymentHabits.kt", "data/ScanProfile.kt", "data/ScanProfileLocal.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt",
             "cloud/SupabaseHttp.kt", "cloud/OrderCloudApi.kt", "cloud/EditConflicts.kt", "cloud/CatalogCloudApi.kt", "cloud/ScanProfileSync.kt",
             // Home: Open-Meteo client, the weather card and the roaming cat (Compose, common APIs only).
             "weather/Weather.kt", "ui/WeatherCard.kt", "ui/RoamingCat.kt",
             // The cat's festive accessories (only the phone passes a motif).
-            "ui/Festivals.kt", "ui/FestiveDecor.kt", "ui/FestiveProps.kt", "ui/PartyTabScroll.kt", "ui/ConflictCards.kt"
+            "ui/Festivals.kt", "ui/FestiveDecor.kt", "ui/FestiveProps.kt", "ui/PartyTabScroll.kt", "ui/ConflictCards.kt", "ui/GlobalSearchScreen.kt"
         )
     }
     into(sharedOut.map { it.dir("com/example/otaapplication") })

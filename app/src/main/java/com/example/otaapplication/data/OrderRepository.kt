@@ -92,7 +92,14 @@ class OrderRepository(
     fun search(query: OrderQuery): List<OrderSummary> {
         val (where, args) = whereClause(query, includeStatus = true)
         val order = if (query.newestFirst) "o.day_key DESC, o.seq DESC" else "o.day_key ASC, o.seq ASC"
-        return helper.readableDatabase.rawQuery(
+        return summaries(where, args, order)
+    }
+
+    fun order(id: String): OrderSummary? =
+        summaries("o.id = ? AND o.is_deleted = 0", arrayOf(id), "o.id").singleOrNull()
+
+    private fun summaries(where: String, args: Array<String>, order: String): List<OrderSummary> =
+        helper.readableDatabase.rawQuery(
             """
             SELECT o.id, o.uuid, o.offer_no, o.order_date, o.buyer, o.supplier, o.json_path, o.pdf_file_name,
                    (SELECT group_concat(b.bill_no, char(31)) FROM order_bills ob JOIN bills b ON b.id = ob.bill_id
@@ -119,7 +126,6 @@ class OrderRepository(
             }
             out
         }
-    }
 
     /** Totals for the status chips, honouring the text and date filters but not the status one. */
     fun counts(query: OrderQuery): OrderCounts {

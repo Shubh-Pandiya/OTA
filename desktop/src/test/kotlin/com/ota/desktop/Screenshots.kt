@@ -100,13 +100,14 @@ fun main(args: Array<String>) {
     // OTA_SHOT_DENSITY=2 renders like a Retina Mac; OTA_SHOTS=02-insights,… renders only those.
     val density = System.getenv("OTA_SHOT_DENSITY")?.toFloatOrNull() ?: 1.25f
     val only = System.getenv("OTA_SHOTS")?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
-    fun shot(name: String, nav: Navigator? = null, height: Int = 1000, ctx: AppContext = app, content: (@Composable () -> Unit)? = null) {
+    fun shot(name: String, nav: Navigator? = null, height: Int = 1000, ctx: AppContext = app,
+        initialSearch: String = "", content: (@Composable () -> Unit)? = null) {
         if (only.isNotEmpty() && name !in only) return
         val scale = density / 1.25f
         val scene = ImageComposeScene((1600 * scale).toInt(), (height * scale).toInt(), Density(density)) {
             OtaTheme {
                 CompositionLocalProvider(LocalApp provides ctx) {
-                    if (content != null) content() else AppShell(ctx, nav!!)
+                    if (content != null) content() else AppShell(ctx, nav!!, initialSearch)
                 }
             }
         }
@@ -291,6 +292,28 @@ fun main(args: Array<String>) {
         update("lock.pin" to com.ota.desktop.security.PinHash.hash("2580"), "lock.wait.until" to (System.currentTimeMillis() + 4 * 60_000 + 30_000).toString())
     })
     shot("13b-lock-screen-paused", height = 900) { LockScreen(paused, "shubham@ota.com") {} }
+
+    if (only.isEmpty() || "00b-global-search" in only) {
+        val searchBuyer = "Kapoor Garment Studio"
+        val searchSupplier = "Demo Textile Mill"
+        val searchDay = LocalDate.of(2026, 12, 19)
+        val searchItems = listOf(com.example.otaapplication.OrderItem("1", "Cotton herringbone", "25", "112", "M"))
+        val searchOrder = demo.orders.create(com.example.otaapplication.OrderFormData(
+            "19-12-2026", buyer = searchBuyer, supplier = searchSupplier, items = searchItems,
+            transportTo = "Sample Roadways"
+        ), "26279921")
+        val searchBill = demo.orders.saveBill(null, "RL/8912", com.example.otaapplication.data.BillDetails(
+            billDate = searchDay, amount = 2800.0, lrNo = "LR-716", transport = "Sample Roadways",
+            buyer = searchBuyer, supplier = searchSupplier, items = searchItems
+        ), listOf(searchOrder.id))
+        demo.payments.save(com.example.otaapplication.data.AdviceDraft(
+            payDate = searchDay, buyer = searchBuyer, supplier = searchSupplier,
+            mode = com.example.otaapplication.data.PaymentMode.ONLINE, reference = "UTR-017771",
+            balanceAmount = null, balanceSide = null, remarks = "",
+            lines = listOf(searchBill.id to com.example.otaapplication.data.LineAmounts(paid = 1725.50))
+        ), "26279948")
+        shot("00b-global-search", at(Section.SEARCH), initialSearch = "Kapoor Studio")
+    }
 
     // A staff laptop (not an admin): no Accounts, no clean-up or retention controls.
     Kv(db)["auth.session"] = session("staff@ota.com")
