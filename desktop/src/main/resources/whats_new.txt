@@ -1,6 +1,10 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.0
+- Accounts → Reports has a GST summary: pick a month, quarter or financial year to see each supplier's bills, taxable value, GST and bill total by GST rate, ready to check against their GST filings.
+- Open a row to see its bills, and share the summary as Excel, CSV or PDF.
+
 1.17.11
 - Sync & Cloud checks your records against the cloud about once a month. Run it anytime with Check now. It restores missing copies when safe and lists different versions for you to review.
 
