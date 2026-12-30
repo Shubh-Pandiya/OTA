@@ -1,6 +1,11 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.29
+- Scan bills with an in-app camera that uses low-light options on supported phones. Pick bill and payment photos without leaving the app when the embedded picker is available.
+- On tablets and unfolded phones, keep the list visible while viewing an order, party, bill or payment advice.
+- Get a light tap after supported saves, delete confirmation, manual sync or bill scans. Sync status shows why Android is delaying a scheduled sync when the system reports a reason.
+
 2.0.28
 - Sync status now checks this phone's records against the cloud about once a month. Tap Check now to run it any time. It restores missing copies when safe and lists differences without overwriting them.
 
