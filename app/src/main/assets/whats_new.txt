@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.36
+- Festival outfits on the cat are now brighter and easier to spot.
+
 2.0.35
 - The Home cat is now a little round-faced kitten, with big shiny eyes, a pink nose and fluffy ears. It still walks, naps, plays, purrs when you pet it, and dresses up for festivals.
 
