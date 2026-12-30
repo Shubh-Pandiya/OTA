@@ -252,7 +252,7 @@ val copyShared by tasks.registering(Sync::class) {
         include(
             "OrderNumber.kt", "AdviceNumber.kt", "WhatsNew.kt", "Rates.kt", "Units.kt", "OrderFromData.kt", "StatementLayout.kt",
             "data/BuyerStatement.kt",
-            "data/SearchText.kt", "data/GlobalSearch.kt", "data/DuplicateCheck.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/PaymentHabits.kt", "data/ScanProfile.kt", "data/ScanProfileLocal.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt", "data/OpenRecords.kt",
+            "data/SearchText.kt", "data/GlobalSearch.kt", "data/DuplicateCheck.kt", "data/PartyMatch.kt", "data/PartyBook.kt", "data/PaymentHabits.kt", "data/ScanProfile.kt", "data/ScanProfileLocal.kt", "data/Models.kt", "data/PaymentModels.kt", "data/SyncModels.kt", "data/OpenRecords.kt", "data/HistoryTransfer.kt", "migration/MoveCrypto.kt",
             "cloud/SupabaseHttp.kt", "cloud/OrderCloudApi.kt", "cloud/EditConflicts.kt", "cloud/CatalogCloudApi.kt", "cloud/ScanProfileSync.kt", "cloud/SyncHealth.kt",
             // Home: Open-Meteo client, the weather card and the roaming cat (Compose, common APIs only).
             "weather/Weather.kt", "ui/WeatherCard.kt", "ui/RoamingCat.kt",

@@ -23,6 +23,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -106,6 +108,8 @@ fun SyncScreen() {
         Spacer(Modifier.height(14.dp))
         HealthPanel(status, signedIn = session != null)
         Spacer(Modifier.height(14.dp))
+        HistoryPanel(testAccount)
+        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Panel(Modifier.weight(1f), title = "Cloud storage") {
                 if (u == null) Empty("Not known yet. It's read on the next sync.")
@@ -166,6 +170,69 @@ fun SyncScreen() {
                 clearing = false
             }
         }
+    }
+}
+
+/**
+ * "Send history to a phone": settled records leave the cloud, so a new, reset or long-offline phone
+ * gets the full order, bill and payment history from this laptop as an encrypted file instead.
+ */
+@Composable
+private fun HistoryPanel(testAccount: Boolean) {
+    val app = LocalApp.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf<Pair<File, com.ota.desktop.data.HistoryExport.Result>?>(null) }
+    Panel(Modifier.fillMaxWidth(), title = "Send history to a phone", actions = {
+        OutlinedButton(enabled = !busy, onClick = {
+            val file = chooseSaveFile("Save history for a phone", "OTA-history-${LocalDate.now()}${if (testAccount) "-test" else ""}.otah") ?: return@OutlinedButton
+            busy = true
+            scope.launch {
+                try {
+                    done = file to withContext(Dispatchers.IO) { com.ota.desktop.data.HistoryExport.write(app.db, file, testAccount) }
+                } catch (e: Exception) {
+                    toast("Couldn't save the history: ${e.message ?: e.javaClass.simpleName}")
+                } finally {
+                    busy = false
+                }
+            }
+        }) {
+            if (busy) CircularProgressIndicator(Modifier.padding(end = 8.dp).width(16.dp).height(16.dp), strokeWidth = 2.dp)
+            Text(if (busy) "Saving…" else "Export history…")
+        }
+    }) {
+        Text(
+            "Settled orders, bills and payment advices leave the cloud once every phone has them, so a new or reset phone, " +
+                "or one not synced for over 60 days, only sees what is still open. Export the full history here, send the file to the phone " +
+                "(WhatsApp, email, USB) and import it under Sync Settings with the code shown. It never goes through the cloud.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    done?.let { (file, result) ->
+        AlertDialog(
+            onDismissRequest = { done = null },
+            title = { Text("History saved") },
+            text = {
+                Column {
+                    Text("${result.rows} records saved to ${file.name}. On the phone: Sync Settings → Import history from laptop, pick the file and type this code:")
+                    Spacer(Modifier.height(10.dp))
+                    Text(result.code, style = MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.height(10.dp))
+                    Text("The code opens only this file. Anyone with both can read the history, so send them separately.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { done = null }) { Text("Done") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        runCatching { java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(result.code), null) }
+                        toast("Code copied")
+                    }) { Text("Copy code") }
+                    TextButton(onClick = { revealFile(file) }) { Text("Show file") }
+                }
+            }
+        )
     }
 }
 

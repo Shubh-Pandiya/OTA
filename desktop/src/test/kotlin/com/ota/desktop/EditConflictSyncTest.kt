@@ -159,6 +159,32 @@ class EditConflictSyncTest {
     }
 
     @Test
+    fun anEditToAPurgedRecordPutsItBackWithoutAConflict() = runBlocking {
+        val id = shared()
+        cloud.table("orders").remove(id) // purged: gone from the cloud without a tombstone
+        b.orders.update(id, b.orders.get(id)!!.data.copy(remarks = "late note"))
+        val status = b.engine.sync()
+        assertNull(status.error)
+        assertEquals(0, status.conflicts, "a purge is not someone else's delete")
+        assertEquals("late note", cloudRemarks(id))
+        a.engine.sync()
+        assertEquals("late note", a.orders.get(id)!!.data.remarks)
+    }
+
+    @Test
+    fun deletingAPurgedRecordReachesEveryDevice() = runBlocking {
+        val id = shared()
+        cloud.table("orders").remove(id)
+        b.orders.delete(id)
+        val status = b.engine.sync()
+        assertNull(status.error)
+        assertEquals(0, status.conflicts)
+        assertNotNull(cloud.table("ota_deletions")[id], "the delete leaves a tombstone though the row was already purged")
+        a.engine.sync()
+        assertNull(a.orders.get(id), "the laptop that still had it deletes it too")
+    }
+
+    @Test
     fun deleteHereAfterAnEditThereAsksFirst() = runBlocking {
         val id = shared()
         a.orders.update(id, a.orders.get(id)!!.data.copy(remarks = "from A"))

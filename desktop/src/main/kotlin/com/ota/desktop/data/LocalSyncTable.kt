@@ -27,6 +27,7 @@ import com.ota.desktop.db.str
 import com.ota.desktop.db.strOrNull
 import com.ota.desktop.db.update
 import java.sql.Connection
+import org.json.JSONObject
 import java.sql.ResultSet
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -107,6 +108,22 @@ class LocalSyncTable<T>(
                 "update $local set cloud_rev = case when sync_pending then cloud_rev else -1 end, sync_pending = true where id = any(?) and not deleted",
                 com.ota.desktop.db.uuidArray(chunk)
             )
+        }
+    }
+
+    /**
+     * Every live, numbered-or-uploadable row as the cloud would serve it (for [com.example.otaapplication.data.HistoryTransfer]):
+     * the last known cloud time and revision, or this laptop's edit time and -1 for a row never pulled back.
+     */
+    fun historyRows(db: Db): List<JSONObject> = db.read { c ->
+        c.query("select id, $readColumns, client_updated_at, cloud_rev, server_updated_at from $local where not deleted and ($pushable) order by client_updated_at, id") {
+            val id = it.id()
+            val edited = it.getLong("client_updated_at")
+            cloud.toJson(PendingRow(id, read(it), false, edited, it.getLong("cloud_rev")))
+                .put("deleted", false)
+                .put("client_updated_at", edited)
+                .put("updated_at", it.getString("server_updated_at") ?: java.time.Instant.ofEpochMilli(edited).toString())
+                .put("rev", it.getLong("cloud_rev"))
         }
     }
 

@@ -13,6 +13,7 @@ enum class HealthKind(val title: String, val fixed: Boolean = false) {
     MISSING_IN_CLOUD("Missing from cloud; not restored"),
     DELETED_ELSEWHERE("Deleted elsewhere; local copy untouched"),
     LOCAL_ONLY("Settled; cloud copy not found"),
+    NOT_IN_CLOUD("Unpaid here; not in the cloud (may be settled on the laptop)"),
     DOWNLOADED("Downloaded again", true),
     UPLOADED("Uploaded again", true)
 }
@@ -70,7 +71,11 @@ interface HealthLocal {
     fun stamps(table: String): Map<String, LocalStamp>
     fun queuedDeletes(): Set<String>
     fun open(): OpenRecords.Keep
-    /** Null when this device does not keep archive receipts. */
+    /**
+     * Rows this device archived in the cloud; null when it does not archive (phones, and laptops
+     * not signed in as an admin). Only an archiving laptop holds every record, so only it uploads an
+     * open record the cloud lacks; any other device may simply have missed its payment.
+     */
     fun archived(table: String): Set<String>?
     /** Inserts only absent rows; returns the ids actually inserted. */
     fun restoreMissing(table: String, rows: List<JSONObject>): Set<String>
@@ -130,6 +135,7 @@ class SyncHealth(
                     id in conflictIds || id in queued || here.getValue(id).pending -> add(HealthKind.MISSING_IN_CLOUD, id)
                     !revised -> add(HealthKind.MISSING_IN_CLOUD, id)
                     id !in open.of(table) -> if (archived == null || id in archived) cleaned++ else add(HealthKind.LOCAL_ONLY, id)
+                    archived == null -> add(HealthKind.NOT_IN_CLOUD, id, records.localRows(table, "id", id).singleOrNull()?.values)
                     else -> {
                         val row = records.localRows(table, "id", id).singleOrNull()
                         val restored = row != null && !row.pending && row.baseRev == here.getValue(id).stamp &&

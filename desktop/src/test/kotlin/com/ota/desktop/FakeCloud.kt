@@ -44,6 +44,15 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
     val getBudget = HashMap<String, Int>()
     /** What ota_purge_archived_orders reports as its rule ("open_items" since 20261122000000_keep_open_items.sql). */
     var purgeRule: String? = null
+    /** False: a cloud from before ota_mark_archived_ids (20261230173144_data_cycle_safety.sql). */
+    var archiveIds = true
+    /** Ids the cloud refuses to mark archived (edited between the laptop's pull and its archive call). */
+    var refuseArchive: Set<String> = emptySet()
+    /** Ids the purge keeps (the real one keeps open, recent and not-yet-pulled groups). */
+    var purgeKeeps: Set<String> = emptySet()
+    /** ota_report_pull: device id to the watermark it reported; [expireNext] answers expired = true once. */
+    val devices = LinkedHashMap<String, String>()
+    var expireNext = false
     /** False = the cloud before 20261228184334_edit_conflict_revisions.sql (no rev, no ota_apply_record_edit). */
     var revisions = true
     /** The user every write is stamped with (updated_by); tests switch it to play another device's staff. */
@@ -164,7 +173,14 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
                 adviceSerials[prefix] = serial
                 200 to JSONObject.quote(com.example.otaapplication.OrderNumber.formatFy(date, serial))
             }
-            name == "rpc/ota_mark_archived" -> markArchived(JSONObject(body))
+            name == "rpc/ota_mark_archived" -> markArchived(JSONObject(body)).let { (status, ids) -> status to (if (status == 200) JSONArray(ids).length().toString() else ids) }
+            name == "rpc/ota_mark_archived_ids" ->
+                if (archiveIds) markArchived(JSONObject(body)) else 404 to JSONObject().put("code", "PGRST202").put("message", "not found").toString()
+            name == "rpc/ota_report_pull" -> {
+                val args = JSONObject(body)
+                devices[args.getString("p_device")] = args.getString("p_through")
+                200 to JSONObject().put("expired", expireNext).toString().also { expireNext = false }
+            }
             name == "rpc/ota_purge_archived_orders" -> purge()
             name == "rpc/ota_clear_test_data" -> {
                 clearCalls++
@@ -298,15 +314,15 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
         if (staff?.optBoolean("is_admin") != true) return 403 to JSONObject().put("message", "Only an admin can archive orders").put("code", "42501").toString()
         val name = args.getString("p_table")
         val rows = args.getJSONArray("p_rows")
-        var n = 0
+        val ids = JSONArray()
         for (i in 0 until rows.length()) {
             val r = rows.getJSONObject(i)
             val row = table(name)[r.getString("id")] ?: continue
-            if (row.getString("updated_at") == r.getString("updated_at")) {
-                archived.getOrPut(name) { HashMap() }[r.getString("id")] = r.getString("updated_at"); n++
+            if (row.getString("updated_at") == r.getString("updated_at") && r.getString("id") !in refuseArchive) {
+                archived.getOrPut(name) { HashMap() }[r.getString("id")] = r.getString("updated_at"); ids.put(r.getString("id"))
             }
         }
-        return 200 to n.toString()
+        return 200 to ids.toString()
     }
 
     /** Removes every archived, unchanged row (the real RPC also requires it to be older than retention). */
@@ -315,7 +331,7 @@ class FakeCloud(var staff: JSONObject? = JSONObject().put("code", 3).put("name",
         val result = JSONObject()
         for (name in listOf("orders", "order_bills", "payment_advices", "advice_lines", "bills")) {
             val marks = archived[name].orEmpty()
-            val gone = table(name).values.filter { marks[it.getString("id")] == it.getString("updated_at") }.map { it.getString("id") }
+            val gone = table(name).values.filter { marks[it.getString("id")] == it.getString("updated_at") && it.getString("id") !in purgeKeeps }.map { it.getString("id") }
             gone.forEach { table(name).remove(it) }
             result.put(name, gone.size)
         }

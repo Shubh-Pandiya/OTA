@@ -305,7 +305,7 @@ private fun AdviceList(advices: List<AdviceSummary>?, filtered: Boolean, onOpen:
         key = { it.id },
         empty = {
             if (filtered) EmptyState(Icons.Default.SearchOff, "No matching advices", "Try another advice number, party, bill or cheque number.")
-            else EmptyState(Icons.Default.Payments, "No payment advices yet", "Tap New advice to record a payment against one or more bills.")
+            else EmptyState(Icons.Default.Payments, "No payment advices on this phone", "Tap New advice to record a payment. Older, settled advices are on the laptop: import its history under Sync Settings.")
         }
     ) { advice, modifier -> AdviceCard(advice, onClick = { onOpen(advice) }, modifier = modifier) }
 }
@@ -317,7 +317,7 @@ private fun BillList(bills: List<BillListItem>?, filtered: Boolean, onOpen: (Bil
         key = { it.bill.id },
         empty = {
             if (filtered) EmptyState(Icons.Default.SearchOff, "No matching bills", "Try another bill, LR or order number, or another status.")
-            else EmptyState(Icons.AutoMirrored.Filled.ReceiptLong, "No bills yet", "Bills appear here once they are marked received on an order in Order History.")
+            else EmptyState(Icons.AutoMirrored.Filled.ReceiptLong, "No bills on this phone", "Bills appear here once they are marked received on an order. Older, settled bills are on the laptop: import its history under Sync Settings.")
         }
     ) { item, modifier -> BillCard(item, onClick = { onOpen(item) }, modifier = modifier) }
 }

@@ -280,10 +280,13 @@ goods return, rate difference and claim), orders never billed, and every order, 
 advice linked to them. Settled ones are removed 7 days after settling (fixed; there is no setting, see
 `20261124000000_fixed_retention.sql`).
 The desktop app keeps everything: it pulls all orders, marks the stored ones archived, and then purges
-settled archived groups. Rows that were never archived, or changed after archiving, are never purged.
-After updating to 1.11.0 the desktop uploads, once, the open items that earlier date-based purges removed.
-Phones keep all their own orders; a purge never removes anything from a phone. Buyers and
-suppliers are never purged.
+settled archived groups 7 days after it first archived them. Rows that were never archived, or changed
+after archiving, are never purged, and a group waits until every device seen in the last 60 days has
+synced it. If a payment or edit arrives for a bill already removed, the admin's laptop uploads the rest
+of that group again so every phone shows the right balance.
+Phones keep everything they have synced; a purge never removes anything from a phone. A new or reset
+phone gets older history from the laptop (*Sync & Cloud* → *Export history…*, then *Import history
+from laptop* on the phone), not from the cloud. Buyers and suppliers are never purged.
 
 Each sync reads the cloud's database size. Above 80 % of the limit (500 MB, the Free plan database
 quota; the 1 GB is file storage, which the app does not use) the phone shows a notification and a
@@ -378,7 +381,7 @@ On a Mac the update downloads the DMG and verifies it the same way. After the ap
     - The test login exports only its test books; real exports never include test data.
   - Accounts never sync and are never archived or purged. They live in the local database, so they are in every update backup.
 - Excel export (`.xlsx`): all data (one sheet per table), the dashboard numbers, the current filtered view of any list, and per-area workbooks.
-- Cloud upkeep: syncs in the background every 5 minutes (and a few seconds after each edit). On the admin's laptop it also archives every row it has stored and purges settled archived rows 7 days after settling, on connect and every 6 hours. The admin can change the storage limit, warning level and GST % under *Sync & Cloud*. Nothing is purged until this laptop holds it.
+- Cloud upkeep: syncs in the background every 5 minutes (and a few seconds after each edit). On the admin's laptop it also archives every row it has stored and purges settled groups 7 days after it first archived them (once every phone has synced them), on connect and every 6 hours. *Export history…* writes an encrypted file a phone can import, without the cloud. The admin can change the storage limit, warning level and GST % under *Sync & Cloud*. Nothing is purged until this laptop holds it.
 
 PDFs are saved to `Documents\OTA Orders`. Logs are in `%LOCALAPPDATA%\OTA Business Data\logs`.
 

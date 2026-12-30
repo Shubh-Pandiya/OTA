@@ -14,6 +14,7 @@ import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.DataSet
 import com.example.otaapplication.data.ScanProfileStore
 import com.example.otaapplication.data.GstSetting
+import com.example.otaapplication.data.HistoryTransfer
 import com.example.otaapplication.data.PaymentMath
 import com.example.otaapplication.data.AdviceImageFiles
 import com.example.otaapplication.data.LocalOrders
@@ -302,7 +303,7 @@ class CloudSync private constructor(private val context: Context) {
         }
         if (deleteFiles) AdviceImageFiles.forContext(context).clear()
         PartyType.entries.forEach { cursors.set(it, null) }
-        ORDER_TABLES.forEach { orderCursors.set(it, null) }
+        ORDER_TABLES.forEach { orderCursors.set(it, null); orderCursors.set("orphans.$it", null) }
         orderCursors.set(DeletionSync.CURSOR, null)
         orderCursors.set(ScanProfileSync.TABLE, null)
         scanProfiles.clear()
@@ -311,6 +312,30 @@ class CloudSync private constructor(private val context: Context) {
         _status.update { it.copy(health = null) }
         _catalogChanges.update { it + 1 }
         _orderChanges.update { it + 1 }
+    }
+
+    /**
+     * Adds the laptop's history ([HistoryTransfer] file at [uri], opened with [code]): only records this
+     * phone lacks, never over a local edit or a delete waiting here. Returns how many were added.
+     */
+    suspend fun importHistory(uri: android.net.Uri, code: String): Int {
+        val added = syncLock.withLock {
+            withContext(Dispatchers.IO) {
+                val history = context.contentResolver.openInputStream(uri)?.use { HistoryTransfer.read(it, code) }
+                    ?: throw IOException("Couldn't open the file")
+                if (history.testData != DataSet.isTest(context)) throw IOException(
+                    if (history.testData) "this file holds test data. Sign in with the test account to import it."
+                    else "this file holds real data. Sign in with a staff account to import it."
+                )
+                val local = PhoneHealth(OtaDatabase.get(context), orders, repository, records)
+                HistoryTransfer.TABLES.sumOf { table -> history.tables[table].orEmpty().chunked(500).sumOf { local.restoreMissing(table, it).size } }
+            }
+        }
+        if (added > 0) {
+            _orderChanges.update { it + 1 }
+            HomeWidget.refresh(context)
+        }
+        return added
     }
 
     /** Schedules a sync; repeated requests within [delayMillis] collapse into one. */
@@ -419,6 +444,8 @@ class CloudSync private constructor(private val context: Context) {
                 }
                 // After the catalog, so a new supplier is in the cloud before its profile.
                 part { scanSync.sync() }
+                // Only after every order table and the tombstones were read in full: a purge then waits for this phone.
+                if (deleted != null && orderResult != null) reportPull()
                 val wrote = (deleted?.pushed ?: 0) + (result?.pushed ?: 0) + (orderResult?.pushed ?: 0) > 0
                 refreshUsage(full = fullError != null, wrote = wrote)
                 fullError?.let { throw it }
@@ -461,6 +488,31 @@ class CloudSync private constructor(private val context: Context) {
                 HomeWidget.refresh(context)
             }
         }
+    }
+
+    /**
+     * Reports how far this phone has read (see [PullWatermark]). A phone silent for over 60 days no
+     * longer held the purge, so records settled meanwhile may be missing here: it says so once.
+     * Never fails the round (an older cloud, a full one or a dropped link just skip it).
+     */
+    private suspend fun reportPull() {
+        val through = PullWatermark.through((ORDER_TABLES + DeletionSync.CURSOR).map { orderCursors.get(it) }) ?: return
+        val setPrefs = DataSet.cursorPrefs(context)
+        val now = System.currentTimeMillis()
+        if (!PullWatermark.due(setPrefs.getLong(KEY_PULL_REPORTED, -1L).takeIf { it >= 0 }, now)) return
+        val device = setPrefs.getString(KEY_DEVICE_ID, null)
+            ?: java.util.UUID.randomUUID().toString().also { id -> setPrefs.edit { putString(KEY_DEVICE_ID, id) } }
+        val expired = try {
+            orderApi.reportPull(device, through).also { if (it != null) setPrefs.edit { putLong(KEY_PULL_REPORTED, now) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudException) {
+            if (e.authFailed) throw e
+            null
+        } catch (e: IOException) {
+            null
+        }
+        if (expired == true) _status.update { it.copy(notice = EXPIRED_NOTICE) }
     }
 
     /** True when the sync health check is due on this phone (about monthly; a failed one again the next day). */
@@ -634,6 +686,11 @@ class CloudSync private constructor(private val context: Context) {
         private const val KEY_BILLS_REPULLED = "bills_repulled_2_0_10"
         /** In the data set's prefs: the last sync health check's report. */
         private const val KEY_HEALTH = "health_report"
+        /** In the data set's prefs: this installation's id for its pull watermark (ota_report_pull). */
+        private const val KEY_DEVICE_ID = "sync_device_id"
+        private const val KEY_PULL_REPORTED = "sync_pull_reported_at"
+        const val EXPIRED_NOTICE = "This phone was not synced for over 60 days, so bills settled meanwhile may still look unpaid here. " +
+            "Export history from the laptop (Sync & Cloud) and import it under Sync Settings."
         /** "production" or "test": whose data this phone holds ([OtaAccounts.dataMode]). */
         private const val KEY_DATA_MODE = DataSet.KEY_DATA_MODE
         /** How often a known staff code is checked again (codes rarely change). */

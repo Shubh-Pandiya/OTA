@@ -310,13 +310,17 @@ or test tables from the authenticated login.
 1. **Pull** everything (as above) and commit it to the desktop database.
 2. **Mark the stored versions as archived**, per table, in batches:
    ```
-   POST /rest/v1/rpc/ota_mark_archived
+   POST /rest/v1/rpc/ota_mark_archived_ids
    {"p_table": "orders", "p_rows": [{"id": "…", "updated_at": "<as pulled>"}, …]}
    ```
    `p_table` is one of `orders`, `bills`, `order_bills`, `payment_advices`, `advice_lines`.
-   This returns the number of rows marked. A row edited after your pull is skipped; it comes back
-   in the next pull and is archived then. Archiving doesn't change `updated_at`, so phones don't
-   download anything again.
+   This returns the ids it marked (`20261230173144_data_cycle_safety.sql`); keep an archive
+   receipt only for those. A row edited after your pull is skipped; it comes back in the next pull
+   and is archived then. The first archive time of a version is kept when it is archived again, so
+   the 7-day grace runs from when the laptop first held that exact version. Archiving doesn't
+   change `updated_at`, so phones don't download anything again. The older
+   `ota_mark_archived` (same arguments, returns a count) remains for older desktops; trust its
+   count only when it covers the whole batch.
 3. **Purge**: `POST /rest/v1/rpc/ota_purge_archived_orders` with `{}`. It keeps **open items**
    however old they are, and deletes only settled ones:
    - A bill is open while it has no amount, or `amount - Σ(paid + cd_amount + goods_return +
@@ -324,8 +328,13 @@ or test tables from the authenticated login.
    - An order is open while it has no bill link (never billed).
    - Everything linked to an open item stays: an order with all its bills, a bill with all its
      orders and advices, an advice with all its bills (and the links and lines between them).
-   - A row edited recently (its `updated_at`, IST date, is within the fixed 7 days), never archived
-     or changed after archiving also stays, and so does everything linked to it.
+   - A row first archived within the fixed 7 days (IST date of that archive), never archived or
+     changed after archiving also stays, and so does everything linked to it.
+   - A group with a change newer than the oldest pull watermark of a device seen in the last 60
+     days stays until that device has pulled it (see *Pull watermarks*); the answer then includes
+     `"held_by_devices": true`.
+   - The purge takes the same table locks as `ota_apply_record_edit`, so an edit made while it runs
+     either lands first (and keeps its group) or waits for it.
    - The rest (settled orders, bills, links, advices and lines) are deleted, as are archived
      unchanged lines and links whose other side is already gone.
 
@@ -333,11 +342,35 @@ or test tables from the authenticated login.
    "cutoff": "yyyy-mm-dd", "retention_days": 7, "rule": "open_items"}`.
    **A row that isn't archived is never deleted.** Buyers and suppliers are never purged.
    Run by an admin it purges the production tables; run by the test login, the `test_` tables.
-4. **Upload open items once** (desktop 1.11.0+). Purges before 20261122000000_keep_open_items.sql
-   went by date and removed open items too. The first time a purge answers `"rule": "open_items"`,
-   the desktop lists the cloud's ids (`GET /rest/v1/<table>?select=id&order=id.asc&limit=1000&id=gt.<last>`),
-   finds the open items (as above) it holds that the cloud lacks, and uploads them as they are
-   (same `client_updated_at`). Phones receive them through the normal delta pull.
+4. **Complete groups** (every maintenance, desktop with this release). When a purge answers
+   `"rule": "open_items"`, the desktop lists the cloud's ids
+   (`GET /rest/v1/<table>?select=id&order=id.asc&limit=1000&id=gt.<last>`) and uploads, as they
+   are (same `client_updated_at`), every row it holds that the cloud lacks and that is either an
+   open item or connected to a row that is in the cloud. So a late payment on a settled bill brings
+   back the bill's orders and earlier advices, and every device shows the right balance. A
+   tombstone still wins. Phones receive them through the normal delta pull.
+
+### Pull watermarks
+
+After a round that pulled every order table and the tombstones, each device reports how far it
+has read, at most once every 6 hours:
+```
+POST /rest/v1/rpc/ota_report_pull
+{"p_device": "<random uuid per installation and data set>", "p_through": "<oldest cursor − 60 s>"}
+```
+It answers `{"expired": true}` when that device had not reported for over 60 days: groups settled
+meanwhile may have left the cloud before it saw them, so it should say so and offer the history
+import below. Device rows (`ota_sync_devices`, `test_ota_sync_devices`) are reachable only through
+this RPC and are dropped after 400 days of silence. A device silent for 60 days no longer holds
+purges.
+
+### History transfer (no cloud)
+
+The desktop's *Send history to a phone* writes every order, bill, link, advice and line of the
+data set in use to an encrypted file (`.otah`: gzip JSON, kind `ota-history`, v1, encrypted with a
+20-character code shown once). The phone's *Import history from laptop* inserts only records it
+lacks (never over a local edit or a queued delete) and refuses a file from the other data set.
+Nothing goes through Supabase.
 
 Run steps 1–3 every time the desktop connects, and on a timer while it runs.
 
@@ -349,9 +382,12 @@ the reported database size may only drop after autovacuum.
 
 ### Late edits and late bills
 
-- A phone may edit or delete an order that has already been purged from the cloud. The upload
-  re-creates the row; the desktop pulls it and upserts it by id (last-write-wins on
-  `client_updated_at`), and it gets archived and purged again.
+- A phone may edit or delete a record that has already been purged from the cloud. An edit is
+  sent again with base revision 0, which re-creates it (no conflict: there is no tombstone); the
+  admin's laptop then uploads the rest of its group (step 4). A delete of a purged record goes
+  through `ota_delete_rows`, which writes a tombstone, so every device that still has it deletes it.
+- A link or advice line whose order, bill or advice hasn't reached a phone yet is kept by id and
+  read again by id on later rounds (for up to 30 days).
 - Bills often arrive weeks after the order. Phones upload the link and the bill (a bill is
   re-uploaded every time it is attached), even when the order has already left the cloud. That
   is why `order_bills` has no foreign keys. The desktop joins them by id because it holds every order.
@@ -359,8 +395,9 @@ the reported database size may only drop after autovacuum.
   points at it, so the desktop can always resolve `advice_lines.bill_id`, even after the bill
   and its orders have left the cloud.
 - A purge never deletes anything on a phone. Purged rows just stop appearing in pulls, and no
-  tombstones are created for them. Phones keep every row they ever pulled, so open items stay
-  visible offline.
+  tombstones are created for them. Phones keep every row they ever pulled. A new, reset or
+  long-offline phone sees only what is still in the cloud (open items and recent settled groups);
+  older history comes from the laptop's history file.
 - Orders that are never billed (for example cancelled ones) stay in the cloud until deleted.
 
 ## Storage monitoring
@@ -423,9 +460,11 @@ The check never deletes a row or overwrites a version difference. Missing local 
 inserted only if still absent, with no pending deletion. A missing open order, bill, advice or
 related row can be restored to the cloud using the existing compare-and-write RPC with base
 revision zero, which rejects a concurrent insert or tombstone. Catalog entries missing in the
-cloud are reported because they do not have that guard. Settled rows with an archive receipt
-are expected to leave the cloud; phones do not have those receipts and treat absent settled
-rows as possibly cleaned up. The check changes no sync cursor or cloud schema.
+cloud are reported because they do not have that guard. Only a laptop that archives (an admin's,
+or the test login's) restores order records missing from the cloud; phones and other laptops
+report them as "not in cloud" and upload nothing, because a copy that missed a later payment must
+not bring a settled bill back as unpaid. Settled rows with an archive receipt are expected to
+leave the cloud. The check changes no sync cursor or cloud schema.
 
 ### Updating the desktop app
 

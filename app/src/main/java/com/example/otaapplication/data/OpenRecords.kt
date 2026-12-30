@@ -30,6 +30,23 @@ object OpenRecords {
      */
     fun keep(orders: Set<String>, bills: Map<String, Double?>, settled: Map<String, Double>, links: List<Link>, advices: Set<String>, lines: List<Link>): Keep {
         val billsOfOrder = links.groupBy({ it.parent }, { it.billId })
+        return connected(
+            orders, bills.keys, links, advices, lines,
+            seedOrders = orders.filter { billsOfOrder[it].isNullOrEmpty() },
+            seedBills = bills.filter { (id, amount) -> amount == null || amount - (settled[id] ?: 0.0) >= EPSILON }.keys
+        )
+    }
+
+    /**
+     * Everything connected to the seeds: an order with all its bills, a bill with its orders and advices,
+     * an advice with all its bills (and the links and lines between kept rows). The laptop uses it to put
+     * back the rest of a group when part of it is in the cloud again (a late payment on a settled bill).
+     */
+    fun connected(
+        orders: Set<String>, bills: Set<String>, links: List<Link>, advices: Set<String>, lines: List<Link>,
+        seedOrders: Collection<String> = emptyList(), seedBills: Collection<String> = emptyList(), seedAdvices: Collection<String> = emptyList()
+    ): Keep {
+        val billsOfOrder = links.groupBy({ it.parent }, { it.billId })
         val ordersOfBill = links.groupBy({ it.billId }, { it.parent })
         val billsOfAdvice = lines.groupBy({ it.parent }, { it.billId })
         val advicesOfBill = lines.groupBy({ it.billId }, { it.parent })
@@ -42,8 +59,9 @@ object OpenRecords {
             val set = when (kind) { 'o' -> keptOrders; 'b' -> keptBills; else -> keptAdvices }
             if (set.add(id)) queue.addLast(kind to id)
         }
-        bills.forEach { (id, amount) -> if (amount == null || amount - (settled[id] ?: 0.0) >= EPSILON) add('b', id) }
-        orders.forEach { if (billsOfOrder[it].isNullOrEmpty()) add('o', it) }
+        seedBills.forEach { add('b', it) }
+        seedOrders.forEach { add('o', it) }
+        seedAdvices.forEach { add('a', it) }
         while (queue.isNotEmpty()) {
             val (kind, id) = queue.removeFirst()
             when (kind) {

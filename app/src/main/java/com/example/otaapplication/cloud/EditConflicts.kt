@@ -470,6 +470,9 @@ class EditGuard(
             for (c in result.conflicts) {
                 val row = guarded.firstOrNull { it.id == c.id && c.table == table.name }
                 if (row != null && row.baseRev == 0L && !c.live && c.deletion != null && c.id !in recreated) recreated[c.id] = c.rev
+                // Neither row nor tombstone: retention removed this settled version (it was never deleted),
+                // so the edit brings it back; the laptop then uploads the rest of its group.
+                else if (row != null && row.baseRev > 0 && !c.live && c.deletion == null && c.id !in recreated) recreated[c.id] = 0L
                 else bad += c.id
             }
             guarded.filter { it.id in bad }.forEach { note(EditRecords.rootOf(table.name, it.id, table.toJson(it))) }
@@ -503,7 +506,8 @@ class EditGuard(
     suspend fun pushDeletions(batch: List<Deletion>): Pair<List<Deletion>, Set<String>> {
         val groups = batch.filterNot { blocked(listOfNotNull(it.id, it.rootId)) }.groupBy { it.rootId ?: it.id }
         val legacy = groups.values.filter { g -> g.any { it.baseRev < 0 } }.flatten()
-        val kept = if (legacy.isNotEmpty()) api.deleteRows(legacy) else emptySet()
+        val kept = HashSet<String>()
+        if (legacy.isNotEmpty()) kept += api.deleteRows(legacy)
         val sent = ArrayList(legacy)
         for ((rootId, group) in groups) {
             if (group.any { it.baseRev < 0 }) continue
@@ -514,13 +518,16 @@ class EditGuard(
                     sent += rows
                     break
                 }
-                // Already deleted in the cloud: nothing to choose between.
-                val gone = result.conflicts.filter { !it.live }.mapTo(HashSet()) { it.id }
                 if (result.conflicts.any { it.live }) {
                     val first = group.first()
                     note((first.rootTable ?: first.table) to rootId)
                     break
                 }
+                // Already deleted in the cloud: nothing to choose between. Gone without a tombstone means
+                // retention removed it, so other devices still hold it: delete it the old way, which leaves one.
+                val gone = result.conflicts.mapTo(HashSet()) { it.id }
+                val purged = result.conflicts.filter { it.deletion == null }.mapTo(HashSet()) { it.id }
+                rows.filter { it.id in purged }.takeIf { it.isNotEmpty() }?.let { kept += api.deleteRows(it) }
                 sent += rows.filter { it.id in gone }
                 rows = rows.filterNot { it.id in gone }
             }

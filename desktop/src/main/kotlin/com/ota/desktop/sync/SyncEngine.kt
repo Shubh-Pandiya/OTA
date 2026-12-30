@@ -49,6 +49,7 @@ import com.ota.desktop.data.ScanProfileCopy
 import com.ota.desktop.data.LocalRecords
 import com.example.otaapplication.cloud.EditConflict
 import com.example.otaapplication.cloud.EditGuard
+import com.example.otaapplication.cloud.PullWatermark
 import com.example.otaapplication.cloud.HealthReport
 import com.example.otaapplication.cloud.SyncHealth
 import kotlinx.coroutines.withContext
@@ -316,6 +317,7 @@ class SyncEngine(
                 }
             }
             scanProfiles.sync()
+            reportPull(notices)
             if (maintenance && (isAdmin() || testBooks())) maintain(notices)
         } catch (e: CloudException) {
             full = e.storageFull
@@ -364,7 +366,7 @@ class SyncEngine(
         try {
             val report = try {
                 withContext(Dispatchers.IO) {
-                    SyncHealth(orderApi, LocalHealth(db, catalog), records, clock).run()
+                    SyncHealth(orderApi, LocalHealth(db, catalog, archives = isAdmin() || testBooks()), records, clock).run()
                 }
             } catch (e: CloudException) {
                 HealthReport(clock(), error = if (e.storageFull) STORAGE_FULL else e.message)
@@ -685,19 +687,22 @@ class SyncEngine(
                 val batch = withContext(Dispatchers.IO) { t.toArchive(db, ARCHIVE_BATCH) }
                 if (batch.isEmpty()) break
                 val rows = JSONArray().apply { batch.forEach { (id, at) -> put(JSONObject().put("id", id).put("updated_at", at)) } }
-                val body = JSONObject().put("p_table", t.cloud.name).put("p_rows", rows).toString()
-                marked += client.call("POST", "rpc/ota_mark_archived", body = body).trim().toIntOrNull() ?: 0
-                withContext(Dispatchers.IO) { t.markArchived(db, batch) }
+                val acked = markArchived(t.cloud.name, rows, batch.map { it.first })
+                marked += acked.size
+                // A receipt only for rows the cloud really marked (a row edited meanwhile comes back in the next pull).
+                withContext(Dispatchers.IO) { t.markArchived(db, batch.filter { it.first in acked }) }
+                if (acked.isEmpty()) break
             }
         }
         val purged = JSONObject(client.call("POST", "rpc/ota_purge_archived_orders", body = "{}"))
         val openItems = purged.optString("rule") == "open_items"
-        val restored = if (openItems && withContext(Dispatchers.IO) { kv[KEY_OPEN_RESTORED] } == null) restoreOpenItems(notices) else null
+        val restored = if (openItems) completeGroups(notices) else 0
         val summary = buildString {
             append("Archived ").append(marked).append(" row(s); removed from cloud: ")
             append(listOf("orders", "bills", "payment_advices").joinToString(", ") { "${purged.optInt(it)} ${it.replace('_', ' ')}" })
-            if (purged.has("cutoff")) append(if (openItems) " (settled before " else " (dated before ").append(purged.optString("cutoff")).append(")")
-            if (restored != null && restored > 0) append("; ").append(restored).append(" open row(s) uploaded again")
+            if (purged.has("cutoff")) append(if (openItems) " (first archived before " else " (dated before ").append(purged.optString("cutoff")).append(")")
+            if (purged.optBoolean("held_by_devices")) append("; some kept until every phone has synced")
+            if (restored > 0) append("; ").append(restored).append(" row(s) uploaded again to complete their groups")
         }
         withContext(Dispatchers.IO) {
             kv[KEY_LAST_MAINTENANCE] = clock().toString()
@@ -706,18 +711,53 @@ class SyncEngine(
     }
 
     /**
-     * Once, after the cloud switched to keeping open items (bills not fully paid, unbilled orders and
-     * everything linked to them): uploads those that earlier date-based purges removed, so phones
-     * see them again. Returns how many rows were queued.
+     * Reports how far this laptop has read every order table and the tombstones, so a purge waits for
+     * it ([PullWatermark]); after more than 60 days away it says that records settled meanwhile may be missing.
      */
-    private suspend fun restoreOpenItems(notices: MutableList<String>): Int {
-        val keep = withContext(Dispatchers.IO) { OpenItems.keep(db) }
+    private suspend fun reportPull(notices: MutableList<String>) {
+        val cursors = withContext(Dispatchers.IO) { LocalSyncTable.ALL.map { kv["cursor.${it.cloud.name}"] } + kv[DELETIONS_CURSOR] }
+        val through = PullWatermark.through(cursors) ?: return
+        val now = clock()
+        if (!PullWatermark.due(withContext(Dispatchers.IO) { kv[KEY_PULL_REPORTED]?.toLongOrNull() }, now)) return
+        val device = withContext(Dispatchers.IO) { kv[KEY_DEVICE_ID] ?: java.util.UUID.randomUUID().toString().also { kv[KEY_DEVICE_ID] = it } }
+        val expired = try {
+            orderApi.reportPull(device, through).also { if (it != null) withContext(Dispatchers.IO) { kv[KEY_PULL_REPORTED] = now.toString() } }
+        } catch (e: CloudException) {
+            if (e.authFailed) throw e
+            null
+        } catch (e: java.io.IOException) {
+            null
+        }
+        if (expired == true) notices += "This laptop was not synced for over 60 days: records settled on other devices meanwhile may be missing here. Restore a recent backup from the admin's laptop if any look unpaid."
+    }
+
+    /**
+     * The cloud's archive acknowledgement: the ids it marked ([ota_mark_archived_ids]); with a cloud
+     * from before it, the old count, trusted only when every row was marked.
+     */
+    private suspend fun markArchived(table: String, rows: JSONArray, ids: List<String>): Set<String> {
+        val body = JSONObject().put("p_table", table).put("p_rows", rows).toString()
+        return try {
+            val acked = JSONArray(client.call("POST", "rpc/ota_mark_archived_ids", body = body).trim())
+            (0 until acked.length()).mapTo(HashSet()) { acked.getString(it) }
+        } catch (e: CloudException) {
+            if (!e.missingInCloud) throw e
+            val count = client.call("POST", "rpc/ota_mark_archived", body = body).trim().toIntOrNull() ?: 0
+            if (count == ids.size) ids.toHashSet() else emptySet()
+        }
+    }
+
+    /**
+     * Uploads what the cloud should hold but lacks ([OpenItems.wanted]): open items, and the rest of any
+     * group partly in the cloud (a late payment, edit or bill on a settled record brought part of it back).
+     * Rows go as they are (same edit time), so a delete made elsewhere still wins. Returns how many were queued.
+     */
+    private suspend fun completeGroups(notices: MutableList<String>): Int {
+        val inCloud = LocalSyncTable.ALL.associate { it.local to cloudIds(it.cloud.name) }
+        val wanted = withContext(Dispatchers.IO) { OpenItems.wanted(db, inCloud) }
         var queued = 0
         for (t in LocalSyncTable.ALL) {
-            val wanted = keep.of(t.local)
-            if (wanted.isEmpty()) continue
-            val inCloud = cloudIds(t.cloud.name)
-            val missing = wanted - inCloud
+            val missing = wanted.of(t.local) - inCloud[t.local].orEmpty()
             if (missing.isNotEmpty()) withContext(Dispatchers.IO) { t.markPending(db, missing) }
             queued += missing.size
         }
@@ -732,7 +772,6 @@ class SyncEngine(
             }
             push(LocalSyncTable.ADVICE_LINES)
         }
-        withContext(Dispatchers.IO) { kv[KEY_OPEN_RESTORED] = clock().toString() }
         return queued
     }
 
@@ -754,12 +793,13 @@ class SyncEngine(
 
     companion object {
         private const val DELETIONS_CURSOR = "cursor.ota_deletions"
+        /** This installation's id for its pull watermark (per data set). */
+        private const val KEY_DEVICE_ID = "sync.device_id"
+        private const val KEY_PULL_REPORTED = "sync.pull_reported_at"
         private const val KEY_TEST_SPLIT = "test_tables_split"
         private const val MAX_PAGES = 100
         private const val ARCHIVE_BATCH = 500
         private const val ID_PAGE = 1000
-        /** Set once the open items earlier purges removed were uploaded again (per data set). */
-        private const val KEY_OPEN_RESTORED = "open_items.restored"
         const val STORAGE_FULL = "Cloud storage is full. Changes are kept on this laptop and upload once space is freed " +
             "(run cloud clean-up)."
         private const val KEY_STAFF_CODE = "staff.code"

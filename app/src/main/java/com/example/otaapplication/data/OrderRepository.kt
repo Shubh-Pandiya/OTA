@@ -571,7 +571,8 @@ class OrderRepository(
     }
 
     /** Applies pulled bill links. Links to orders or bills this phone doesn't have are skipped. */
-    fun applyRemoteLinks(rows: List<RemoteRow<LinkValue>>): Int {
+    /** Applies pulled links; one whose order or bill this phone lacks is skipped and its id added to [skipped]. */
+    fun applyRemoteLinks(rows: List<RemoteRow<LinkValue>>, skipped: MutableCollection<String>? = null): Int {
         val db = helper.writableDatabase
         val local = localSyncMeta("order_bills", rows.map { it.id })
         var changed = 0
@@ -592,7 +593,7 @@ class OrderRepository(
                         "SELECT (SELECT COUNT(*) FROM orders WHERE id = ?) + (SELECT COUNT(*) FROM bills WHERE id = ?)",
                         arrayOf(row.value.orderId, row.value.billId)
                     ).use { c -> c.moveToFirst() && c.getInt(0) == 2 }
-                    if (!known) continue
+                    if (!known) { skipped?.add(row.id); continue }
                     values.put("id", row.id); values.put("order_id", row.value.orderId); values.put("bill_id", row.value.billId)
                     values.put("created_at", row.clientUpdatedAt)
                     if (db.insertWithOnConflict("order_bills", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) continue

@@ -12,7 +12,8 @@ import com.ota.desktop.db.update
 import org.json.JSONObject
 
 /** The laptop side of the sync health check ([com.example.otaapplication.cloud.SyncHealth]), on the data set in use. */
-class LocalHealth(private val db: Db, private val catalog: CatalogStore) : HealthLocal {
+/** [archives]: this laptop archives in the cloud (an admin, or the test login on its own data). */
+class LocalHealth(private val db: Db, private val catalog: CatalogStore, private val archives: Boolean = true) : HealthLocal {
     private val parties = PartyType.entries.associateBy { it.table }
 
     override fun stamps(table: String): Map<String, LocalStamp> = db.read { c ->
@@ -27,7 +28,7 @@ class LocalHealth(private val db: Db, private val catalog: CatalogStore) : Healt
 
     override fun open(): OpenRecords.Keep = OpenItems.keep(db)
 
-    override fun archived(table: String): Set<String> = db.read { c ->
+    override fun archived(table: String): Set<String>? = if (!archives) null else db.read { c ->
         c.query("select id from ${safe(table)} where archived_updated_at = server_updated_at and not sync_pending") { it.getString(1) }.toHashSet()
     }
 

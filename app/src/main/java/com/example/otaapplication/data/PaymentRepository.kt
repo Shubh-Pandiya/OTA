@@ -524,8 +524,8 @@ class PaymentRepository(
         return changed
     }
 
-    /** Applies pulled advice lines; lines whose advice or bill this phone doesn't have are skipped. */
-    fun applyRemoteLines(rows: List<RemoteRow<AdviceLineValue>>): Int {
+    /** Applies pulled advice lines; one whose advice or bill this phone lacks is skipped and its id added to [skipped]. */
+    fun applyRemoteLines(rows: List<RemoteRow<AdviceLineValue>>, skipped: MutableCollection<String>? = null): Int {
         val db = helper.writableDatabase
         val local = BillSql.localSyncMeta(db, LINES, rows.map { it.id })
         var changed = 0
@@ -550,7 +550,7 @@ class PaymentRepository(
                         "SELECT (SELECT COUNT(*) FROM payment_advices WHERE id = ?) + (SELECT COUNT(*) FROM bills WHERE id = ?)",
                         arrayOf(row.value.adviceId, row.value.billId)
                     ).use { c -> c.moveToFirst() && c.getInt(0) == 2 }
-                    if (!known) continue
+                    if (!known) { skipped?.add(row.id); continue }
                     values.put("id", row.id); values.put("advice_id", row.value.adviceId); values.put("bill_id", row.value.billId)
                     values.put("created_at", row.clientUpdatedAt)
                     if (db.insertWithOnConflict(LINES, null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) continue

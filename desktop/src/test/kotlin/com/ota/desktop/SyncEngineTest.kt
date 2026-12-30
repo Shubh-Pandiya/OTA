@@ -338,14 +338,83 @@ class SyncEngineTest {
         assertEquals(1, cloud.table("order_bills").size)
         assertEquals(1, cloud.table("advice_lines").size)
         assertTrue(settled.id !in cloud.table("orders") && settledAdvice.id !in cloud.table("payment_advices"))
-        assertTrue(engine.status.value.lastPurge!!.contains("open row(s) uploaded again"))
+        assertTrue(engine.status.value.lastPurge!!.contains("uploaded again to complete their groups"))
         assertEquals(0, engine.sync().pending)
 
-        // Only once: the next maintenance doesn't list cloud ids again.
-        val before = cloud.requests.size
+        // Nothing is missing any more: the next maintenance uploads nothing (the real purge keeps open items).
+        cloud.purgeKeeps = listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines").flatMap { cloud.table(it).keys }.toSet()
         engine.sync(maintenance = true)
-        assertTrue(cloud.requests.drop(before).none { it.contains("select=id&order=id.asc") })
+        assertTrue(!engine.status.value.lastPurge!!.contains("uploaded again"))
         assertEquals(3, orders.list().size, "the laptop keeps every order")
+    }
+
+    @Test
+    fun aLatePaymentOnAPurgedBillBringsBackItsWholeGroup() = runBlocking {
+        cloud.purgeRule = "open_items"
+        val o = numbered(order())
+        orders.attachBill(listOf(o.id), "B-9", BillDetails(amount = 1000.0))
+        val bill = orders.billsForOrder(o.id).single()
+        val first = payments.save(
+            com.example.otaapplication.data.AdviceDraft(
+                payDate = day, buyer = "Ram Traders", supplier = "Shiv Mills", mode = com.example.otaapplication.data.PaymentMode.ONLINE, reference = "",
+                balanceAmount = null, balanceSide = null, remarks = "", lines = listOf(bill.id to com.example.otaapplication.data.LineAmounts(paid = 1000.0))
+            ),
+            "26270001"
+        )
+        engine.sync(maintenance = true)
+        assertTrue(cloud.table("bills").isEmpty() && cloud.table("payment_advices").isEmpty(), "the settled group left the cloud")
+
+        // A phone that kept the bill records a claim against it: the bill and the new advice come back alone.
+        val late = "33333333-3333-4333-8333-333333333333"
+        val lateLine = "44444444-4444-4444-8444-444444444444"
+        cloud.put("bills", JSONObject().put("id", bill.id).put("bill_no", "B-9").put("amount", 1000.0).put("bill_date", day.toString())
+            .put("deleted", false).put("client_updated_at", System.currentTimeMillis()))
+        cloud.put("payment_advices", JSONObject().put("id", late).put("advice_no", "26270002").put("pay_date", day.toString()).put("buyer", "Ram Traders")
+            .put("supplier", "Shiv Mills").put("mode", "ONLINE").put("reference", "").put("remarks", "").put("deleted", false).put("client_updated_at", System.currentTimeMillis()))
+        cloud.put("advice_lines", JSONObject().put("id", lateLine).put("advice_id", late).put("bill_id", bill.id).put("paid", 0).put("claim", 50.0)
+            .put("claim_note", "short").put("deleted", false).put("client_updated_at", System.currentTimeMillis()))
+        cloud.purgeKeeps = setOf(bill.id, late, lateLine)
+        engine.sync(maintenance = true)
+
+        // The laptop puts back the rest of the group, so every phone sees the bill with all its payments.
+        assertEquals(setOf(o.id), cloud.table("orders").keys)
+        assertEquals(setOf(first.id, late), cloud.table("payment_advices").keys)
+        assertEquals(2, cloud.table("advice_lines").size)
+        assertEquals(1, cloud.table("order_bills").size)
+        assertTrue(engine.status.value.lastPurge!!.contains("uploaded again to complete their groups"))
+        assertEquals(0, engine.status.value.pending)
+    }
+
+    @Test
+    fun anArchiveReceiptIsKeptOnlyForRowsTheCloudMarked() = runBlocking {
+        val kept = numbered(order())
+        val marked = numbered(order())
+        cloud.refuseArchive = setOf(kept.id)
+        engine.sync(maintenance = true)
+        fun receipt(id: String) = db.read { c -> c.one("select archived_updated_at from orders where id = ?::uuid", id) { it.getString(1) } }
+        assertNull(receipt(kept.id), "not marked in the cloud: no receipt here")
+        assertNotNull(receipt(marked.id))
+        assertTrue(kept.id in cloud.table("orders"), "an unmarked row is never purged")
+
+        // A cloud from before the exact acknowledgement: the count is trusted only when it covers the batch.
+        cloud.archiveIds = false
+        cloud.refuseArchive = emptySet()
+        engine.sync(maintenance = true)
+        assertNotNull(receipt(kept.id))
+    }
+
+    @Test
+    fun eachRoundReportsHowFarThisLaptopHasRead() = runBlocking {
+        numbered(order())
+        assertNull(engine.sync().error)
+        val (device, through) = cloud.devices.entries.single()
+        assertTrue(java.time.Instant.parse(through) <= java.time.Instant.now(), "never ahead of the reads")
+        assertNull(engine.sync().error)
+        assertEquals(1, cloud.requests.count { it.contains("ota_report_pull") }, "at most one report every few hours")
+        kv["sync.pull_reported_at"] = (System.currentTimeMillis() - 7 * 60 * 60 * 1000L).toString()
+        cloud.expireNext = true
+        assertTrue(engine.sync().notices.any { it.contains("over 60 days") })
+        assertEquals(setOf(device), cloud.devices.keys, "the same installation reports again")
     }
 
     @Test

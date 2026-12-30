@@ -74,10 +74,14 @@ class OrderSync(
         // Parents first, so links can find their order and bill.
         changed += pull(OrderTable.ORDERS, ahead) { withContext(Dispatchers.IO) { orders.applyPulled(it) } }
         changed += pull(OrderTable.BILLS, ahead) { withContext(Dispatchers.IO) { repo.applyRemoteBills(it) } }
-        changed += pull(OrderTable.LINKS, ahead) { withContext(Dispatchers.IO) { repo.applyRemoteLinks(it) } }
+        val orphanLinks = HashSet<String>()
+        changed += pull(OrderTable.LINKS, ahead) { withContext(Dispatchers.IO) { repo.applyRemoteLinks(it, orphanLinks) } }
+        changed += retryOrphans(OrderTable.LINKS, orphanLinks) { rows, skipped -> repo.applyRemoteLinks(rows, skipped) }
         if (payments != null) {
             changed += pull(OrderTable.ADVICES, ahead) { withContext(Dispatchers.IO) { payments.applyRemoteAdvices(it) } }
-            changed += pull(OrderTable.ADVICE_LINES, ahead) { withContext(Dispatchers.IO) { payments.applyRemoteLines(it) } }
+            val orphanLines = HashSet<String>()
+            changed += pull(OrderTable.ADVICE_LINES, ahead) { withContext(Dispatchers.IO) { payments.applyRemoteLines(it, orphanLines) } }
+            changed += retryOrphans(OrderTable.ADVICE_LINES, orphanLines) { rows, skipped -> payments.applyRemoteLines(rows, skipped) }
         }
         // Conflicts found by the pull are stored before anything is uploaded, so none of it is sent.
         guard?.recordFound()
@@ -94,6 +98,41 @@ class OrderSync(
         }
         guard?.recordFound()
         return OrderSyncResult(changed, pushed, notices)
+    }
+
+    /**
+     * A link or advice line can arrive before its order, bill or advice (one that had left the cloud and
+     * is uploaded again by the laptop later). Its pull cursor has moved on, so the ids are kept here and
+     * read again by id each round until the parent is on this phone; ids gone from the cloud, or waiting
+     * longer than [ORPHAN_DAYS], are dropped. Returns how many rows were applied.
+     */
+    private suspend fun <T> retryOrphans(
+        table: OrderTable<T>,
+        found: MutableSet<String>,
+        apply: (List<RemoteRow<T>>, MutableCollection<String>) -> Int
+    ): Int {
+        val key = "orphans.${table.name}"
+        val now = System.currentTimeMillis()
+        val since = HashMap<String, Long>()
+        cursors.get(key)?.split(',')?.forEach { entry ->
+            val (id, at) = entry.split('@').let { it[0] to it.getOrNull(1)?.toLongOrNull() }
+            if (id.isNotBlank() && at != null && now - at < ORPHAN_DAYS * DAY_MS) since[id] = at
+        }
+        // Found by this round's pull: their parents were not in the cloud a moment ago either.
+        found.forEach { since.putIfAbsent(it, now) }
+        val retry = since.keys - found
+        var changed = 0
+        if (retry.isNotEmpty()) {
+            val rows = api.rowsById(table.name, table.columns, retry).map(table.parse)
+            val inCloud = rows.mapTo(HashSet()) { it.id }
+            val still = HashSet<String>()
+            val pass = if (guard == null) rows else withContext(Dispatchers.IO) { guard.screenPulled(table, rows) }
+            changed = withContext(Dispatchers.IO) { apply(pass, still) }
+            guard?.let { g -> withContext(Dispatchers.IO) { g.pulledApplied(table, pass) } }
+            since.keys.removeAll { it in retry && (it !in inCloud || it !in still) }
+        }
+        cursors.set(key, since.entries.sortedBy { it.value }.takeLast(MAX_ORPHANS).joinToString(",") { "${it.key}@${it.value}" }.ifEmpty { null })
+        return changed
     }
 
     private suspend fun <T> pull(table: OrderTable<T>, ahead: PullAhead?, apply: suspend (List<RemoteRow<T>>) -> Int): Int {
@@ -301,5 +340,8 @@ class OrderSync(
 
     internal companion object {
         const val MAX_PAGES = 100
+        const val ORPHAN_DAYS = 30L
+        const val MAX_ORPHANS = 500
+        private const val DAY_MS = 24L * 60 * 60 * 1000
     }
 }

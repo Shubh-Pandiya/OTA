@@ -225,6 +225,10 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
     var clearResult by remember { mutableStateOf<String?>(null) }
     var showConflicts by remember { mutableStateOf(false) }
     if (showConflicts) ConflictsDialog(cloud) { showConflicts = false }
+    var historyFile by remember { mutableStateOf<android.net.Uri?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importResult by remember { mutableStateOf<String?>(null) }
+    val pickHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) historyFile = uri }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,8 +303,8 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
             StatusLine(Icons.Default.Storage, "Cloud storage: ${usageText(usage)}", isError = usage.warning)
             StatusLine(
                 Icons.Default.History,
-                "Cloud keeps unpaid bills and their orders and advices; settled ones leave 7 days after settling " +
-                    "(the desktop keeps everything). Nothing on this phone is removed by it."
+                "Cloud keeps unpaid bills and their orders and advices. Settled ones leave 7 days after the laptop stores them, " +
+                    "and only once every phone has synced. Nothing on this phone is removed; older history comes from the laptop (Import history below)."
             )
             GstLine(cloud, usage.gstPercent, OtaAccounts.isAdmin(status.email))
         }
@@ -345,6 +349,19 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
             }
         }
 
+        OutlinedButton(
+            onClick = { pickHistory.launch(arrayOf("*/*")) },
+            enabled = !importing,
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            if (importing) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (importing) "Importing history…" else "Import history from laptop")
+        }
+        importResult?.let { StatusLine(Icons.Default.Info, it, isError = it.startsWith("Couldn't")) }
+
         if (isTest) {
             OutlinedButton(
                 onClick = { confirmClear = true },
@@ -386,6 +403,27 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
                         }
                         clearing = false
                     }
+            }
+        )
+    }
+
+    historyFile?.let { uri ->
+        HistoryCodeDialog(
+            onDismiss = { historyFile = null },
+            onImport = { code ->
+                historyFile = null
+                importing = true
+                importResult = null
+                scope.launch {
+                    importResult = try {
+                        val added = cloud.importHistory(uri, code)
+                        if (added == 0) "Nothing new: this phone already had everything in that file."
+                        else "Added $added record${if (added == 1) "" else "s"} from the laptop's history."
+                    } catch (e: Exception) {
+                        "Couldn't import: ${e.message ?: "unknown error"}"
+                    }
+                    importing = false
+                }
             }
         )
     }
@@ -598,4 +636,27 @@ private fun SyncIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, busy
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(size))
         }
     }
+}
+
+/** Asks for the code the laptop showed when it saved the history file. */
+@Composable
+private fun HistoryCodeDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    val valid = com.example.otaapplication.migration.MoveCrypto.normalize(code) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.History, contentDescription = null) },
+        title = { Text("Import history from laptop") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Type the code the laptop showed when it saved this file. Only records this phone doesn't have are added; nothing here is changed or removed.")
+                OutlinedTextField(
+                    value = code, onValueChange = { code = it.uppercase() }, singleLine = true, label = { Text("Code") },
+                    placeholder = { Text("XXXXX-XXXXX-XXXXX-XXXXX") }, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onImport(code) }, enabled = valid) { Text("Import") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

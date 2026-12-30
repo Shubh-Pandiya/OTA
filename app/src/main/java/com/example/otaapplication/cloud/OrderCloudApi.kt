@@ -355,6 +355,35 @@ interface OrderCloudApi {
 
     /** Which of [ids] were deleted (have a tombstone in ota_deletions). */
     suspend fun tombstoned(ids: Collection<String>): Set<String> = throw UnsupportedOperationException("tombstoned")
+
+    /**
+     * Tells the cloud this device has read every order table and tombstone up to [through]
+     * (ota_report_pull), so a purge waits for it. True when this device had been silent for over 60 days
+     * (records settled meanwhile may have left the cloud unseen); null when the cloud lacks the call.
+     */
+    suspend fun reportPull(deviceId: String, through: String): Boolean? = null
+}
+
+/**
+ * The pull watermark a device reports after a completed round: every listed table (the order tables
+ * and the tombstones) has been read up to the oldest cursor, less the overlap a cursor allows for.
+ * Null while any of them has not been read yet.
+ */
+object PullWatermark {
+    fun through(cursors: List<String?>): String? {
+        if (cursors.isEmpty() || cursors.any { it == null }) return null
+        val oldest = cursors.filterNotNull().reduce { a, b -> if (SyncTime.later(a, b) == a) b else a }
+        return SyncTime.minusSeconds(oldest, DeltaPull.OVERLAP_SECONDS)
+    }
+
+    /**
+     * A report every [EVERY_MS] is enough: a late watermark only keeps settled groups in the cloud a
+     * few hours longer, and quiet rounds stay one request per table.
+     */
+    const val EVERY_MS = 6 * 60 * 60 * 1000L
+
+    fun due(lastReportedMillis: Long?, nowMillis: Long): Boolean =
+        lastReportedMillis == null || nowMillis - lastReportedMillis >= EVERY_MS || nowMillis < lastReportedMillis
 }
 
 /**
@@ -685,6 +714,13 @@ class PostgrestOrderApi(private val client: PostgrestClient) : OrderCloudApi {
             for (i in 0 until array.length()) out += array.getJSONObject(i).getString("id")
         }
         return out
+    }
+
+    override suspend fun reportPull(deviceId: String, through: String): Boolean? = try {
+        val body = JSONObject().put("p_device", deviceId).put("p_through", through).toString()
+        JSONObject(client.call("POST", "rpc/ota_report_pull", body = body).trim()).optBoolean("expired")
+    } catch (e: CloudException) {
+        if (e.missingInCloud) null else throw e
     }
 
     private companion object {

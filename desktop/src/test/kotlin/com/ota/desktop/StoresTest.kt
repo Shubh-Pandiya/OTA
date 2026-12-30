@@ -400,4 +400,30 @@ class StoresTest {
         assertEquals(0, t.applyPulled(db, listOf(dead)), "never stored again")
         assertNull(orders.bill(id))
     }
+
+    @Test
+    fun historyFileCarriesEveryRecordAndNeedsItsCode() {
+        val o = numbered()
+        orders.attachBill(listOf(o.id), "B-7", BillDetails(amount = 500.0))
+        val bill = orders.billsForOrder(o.id).single()
+        val advice = payments.save(AdviceDraft(payDate = day, buyer = "Ram Traders", supplier = "Shiv Mills", mode = PaymentMode.ONLINE,
+            reference = "", balanceAmount = null, balanceSide = null, remarks = "", lines = listOf(bill.id to LineAmounts(paid = 500.0))), "26270001")
+        val file = kotlin.io.path.createTempFile(suffix = ".otah").toFile()
+        try {
+            val result = com.ota.desktop.data.HistoryExport.write(db, file, testData = false)
+            assertEquals(5, result.rows)
+            val history = file.inputStream().use { com.example.otaapplication.data.HistoryTransfer.read(it, result.code) }
+            assertFalse(history.testData)
+            assertEquals(listOf(o.id), history.tables.getValue("orders").map { it.getString("id") })
+            assertEquals(listOf(bill.id), history.tables.getValue("bills").map { it.getString("id") })
+            assertEquals(listOf(advice.id), history.tables.getValue("payment_advices").map { it.getString("id") })
+            assertEquals(bill.id, history.tables.getValue("advice_lines").single().getString("bill_id"))
+            assertEquals(1, history.tables.getValue("order_bills").size)
+            val wrong = com.example.otaapplication.data.HistoryTransfer.newCode()
+            assertFailsWith<java.io.IOException> { file.inputStream().use { com.example.otaapplication.data.HistoryTransfer.read(it, wrong) } }
+            assertFailsWith<java.io.IOException> { "not a history file".byteInputStream().use { com.example.otaapplication.data.HistoryTransfer.read(it, result.code) } }
+        } finally {
+            file.delete()
+        }
+    }
 }
