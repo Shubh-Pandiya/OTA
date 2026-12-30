@@ -1,6 +1,11 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.32
+- The Home cat now answers every tap: it stops, perks up and meows, wakes from a nap, or pounces after a few quick taps.
+- Hold or gently stroke the cat to make it purr, with little hearts. It also has a fresher look and grooms itself now and then.
+- With TalkBack, use Say hello or Pet on the cat. With animations turned off, it stays still but still responds.
+
 2.0.31
 - Photograph or pick a payment proof to fill the payment mode and cheque details on this phone. Review uncertain readings and check the cheque amount against the advice total before saving.
 - Reviewed cheque details sync to your desktop. The picture stays on this phone.
