@@ -1,6 +1,10 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.3
+- View reviewed cheque details from your phone on the payment advice and its PDF. Only the text syncs; the photo stays on your phone.
+- Edit cheque details on desktop and see when the cheque amount differs from the advice paid total.
+
 1.18.2
 - Saving a new order, bill or payment advice that looks like one already entered now shows a warning first: same parties, date and items or amount, or the same bill number, cheque or transaction number.
 - Choose Open existing to check it, Save anyway to keep both, or Cancel. Nothing is blocked or changed, and separate parties never count as the same.
