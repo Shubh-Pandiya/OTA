@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.28
+- Sync status now checks this phone's records against the cloud about once a month. Tap Check now to run it any time. It restores missing copies when safe and lists differences without overwriting them.
+
 2.0.27
 - Tap Search to find orders, bills and payment advices together by party, particulars, LR number, transport, cheque or transaction number, or amount.
 
