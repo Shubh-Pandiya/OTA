@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,7 @@ import com.example.otaapplication.migration.MovedScreen
 import com.example.otaapplication.security.LockScreen
 import com.example.otaapplication.security.SecuritySection
 import com.example.otaapplication.cloud.OrderLimitReached
+import com.example.otaapplication.cloud.SyncOutcome
 import com.example.otaapplication.data.BillQuery
 import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.HomeStats
@@ -101,6 +103,7 @@ import com.example.otaapplication.data.OrderSummary
 import com.example.otaapplication.data.OtaDatabase
 import com.example.otaapplication.data.PaymentRepository
 import com.example.otaapplication.ui.theme.OTAApplicationTheme
+import com.example.otaapplication.ui.actionFeedback
 import com.example.otaapplication.update.AppUpdater
 import com.example.otaapplication.update.UpdateDialog
 import com.example.otaapplication.update.UpdateState
@@ -377,6 +380,7 @@ class MainActivity : ComponentActivity() {
     private fun SignedInApp() {
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val scope = rememberCoroutineScope()
+        val view = LocalView.current
         var currentScreen by rememberSaveable { mutableStateOf(Screen.Home) }
         var searchQuery by rememberSaveable { mutableStateOf("") }
         val search = remember { PhoneSearch(OtaDatabase.get(this@MainActivity), localOrders) }
@@ -493,7 +497,7 @@ class MainActivity : ComponentActivity() {
                 parties = { currentScreen = Screen.Catalog },
                 openBill = { pendingPage = PaymentPage.BillView(it); currentScreen = Screen.Bills },
                 openAdvice = { pendingPage = PaymentPage.AdviceView(it); currentScreen = Screen.Advices },
-                sync = { scope.launch { cloud.syncNow() } },
+                sync = { scope.launch { if (cloud.syncNow() == SyncOutcome.SUCCESS) view.actionFeedback() } },
                 insights = { currentScreen = Screen.Insights },
                 weather = { homeWeather.showSettings = true },
                 conflicts = { showConflicts = true }
@@ -638,6 +642,7 @@ class MainActivity : ComponentActivity() {
                                     scope.launch {
                                         val saved = if (isNewOrder) saveNewOrder(data) else saveEditedOrder(data, existingUuid)
                                         val ok = saved.ok
+                                        if (ok) view.actionFeedback()
                                         Toast.makeText(this@MainActivity, saved.message, if (ok && saved.pdf == null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
                                         // Generated: straight to the share sheet. A pending order has no PDF yet.
                                         saved.pdf?.let { shareOrderPdf(it, saved.offerNo) }

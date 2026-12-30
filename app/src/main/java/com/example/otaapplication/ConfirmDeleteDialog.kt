@@ -11,9 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.ui.icons.DeleteForever
+import com.example.otaapplication.ui.actionFeedback
 
 /** Synced rows: gone from this phone now, from the cloud and the other devices at the next sync. */
 const val DELETED_EVERYWHERE = "It's deleted from this phone now, and from the cloud, the other phones and the laptop at the next sync."
@@ -31,6 +33,7 @@ fun ConfirmDeleteDialog(
     confirm: String = "Delete",
     onConfirm: (() -> Unit)?
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
@@ -46,7 +49,7 @@ fun ConfirmDeleteDialog(
         confirmButton = {
             if (onConfirm != null) {
                 Button(
-                    onClick = onConfirm,
+                    onClick = { view.actionFeedback(); onConfirm() },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -56,6 +57,7 @@ import com.example.otaapplication.data.PaymentRepository
 import com.example.otaapplication.data.PaymentStatus
 import com.example.otaapplication.data.SearchText
 import com.example.otaapplication.ui.theme.BillPendingContainer
+import com.example.otaapplication.ui.actionFeedback
 import com.example.otaapplication.ui.theme.BillReceivedContainer
 import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnBillReceivedContainer
@@ -708,6 +710,7 @@ fun PaymentPages(
     onStackChange: (List<PaymentPage>) -> Unit,
     deps: PaymentDeps,
     version: Int,
+    embedded: Boolean = false,
     onChanged: () -> Unit
 ) {
     val top = stack.lastOrNull() ?: return
@@ -715,7 +718,7 @@ fun PaymentPages(
     val push = { page: PaymentPage -> onStackChange(stack + page) }
     key(stack.size, top) {
         when (top) {
-            is PaymentPage.BillView -> BillDetailPage(top.billId, deps, version, onBack = pop, onOpen = push, onDeleted = { onChanged(); pop() })
+            is PaymentPage.BillView -> BillDetailPage(top.billId, deps, version, onBack = pop, onOpen = push, onDeleted = { onChanged(); pop() }, embedded = embedded)
             is PaymentPage.BillEdit -> BillEditPage(top.billId, deps, scan = top.scan, onDone = { savedId ->
                 if (savedId == null) pop()
                 else {
@@ -732,7 +735,8 @@ fun PaymentPages(
                 version = version,
                 onBack = pop,
                 onOpen = push,
-                onDeleted = { onChanged(); pop() }
+                onDeleted = { onChanged(); pop() },
+                embedded = embedded
             )
             is PaymentPage.AdviceEdit -> AdviceEditorPage(
                 page = top,
@@ -759,7 +763,8 @@ private fun BillDetailPage(
     version: Int,
     onBack: () -> Unit,
     onOpen: (PaymentPage) -> Unit,
-    onDeleted: () -> Unit
+    onDeleted: () -> Unit,
+    embedded: Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -778,6 +783,7 @@ private fun BillDetailPage(
         icon = Icons.AutoMirrored.Filled.ReceiptLong,
         onDismiss = onBack,
         onConfirm = null,
+        embedded = embedded,
         navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
         actions = {
             if (bill != null) {
@@ -1034,6 +1040,7 @@ internal fun LinkRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 @Composable
 private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = false, onDone: (savedId: String?) -> Unit) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(billId == null) }
     var billNo by remember { mutableStateOf("") }
@@ -1083,6 +1090,7 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = fal
                 }
                 busy = false
                 result.onSuccess { bill ->
+                    view.actionFeedback()
                     Toast.makeText(context, "Bill ${bill.billNo} saved", Toast.LENGTH_SHORT).show()
                     onDone(bill.id)
                 }.onFailure { Toast.makeText(context, it.message ?: "Could not save the bill", Toast.LENGTH_LONG).show() }

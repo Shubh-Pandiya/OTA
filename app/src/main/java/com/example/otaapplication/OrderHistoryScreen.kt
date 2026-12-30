@@ -13,9 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -39,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import com.example.otaapplication.ui.icons.*
+import com.example.otaapplication.ui.AdaptiveListDetail
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -186,16 +185,10 @@ fun OrderHistoryScreen(
     }
     BackHandler(enabled = detail != null) { detail = null }
 
-    AnimatedContent(
-        targetState = detail,
-        transitionSpec = {
-            if (targetState != null) {
-                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(120))
-            } else {
-                fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(260)) { it / 3 } + fadeOut(tween(180)))
-            }
-        },
-        contentKey = { it?.id },
+    AdaptiveListDetail(
+        selected = detail,
+        itemKey = { it.id },
+        emptyDetailText = "Choose an order",
         label = "historyDetail"
     ) { selected ->
         if (selected == null) {

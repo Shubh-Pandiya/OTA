@@ -69,22 +69,10 @@ fun FormDialog(
     navigationIcon: ImageVector = Icons.Default.Close,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: (@Composable () -> Unit)? = null,
+    embedded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        val view = LocalView.current
-        SideEffect {
-            // Light theme only: keep system bar icons dark inside the dialog's own window.
-            (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = true
-                    isAppearanceLightNavigationBars = true
-                }
-            }
-        }
+    val form: @Composable () -> Unit = {
         val visible = remember { MutableTransitionState(false).apply { targetState = true } }
         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -121,7 +109,8 @@ fun FormDialog(
                                 }
                             }
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                        windowInsets = if (embedded) WindowInsets(0) else TopAppBarDefaults.windowInsets
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Column(
@@ -141,5 +130,21 @@ fun FormDialog(
                 }
             }
         }
+    }
+    if (embedded) form() else Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            // Light theme only: keep system bar icons dark inside the dialog's own window.
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = true
+                    isAppearanceLightNavigationBars = true
+                }
+            }
+        }
+        form()
     }
 }

@@ -34,6 +34,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.example.otaapplication.ui.actionFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
@@ -260,6 +262,7 @@ private fun PermissionHint(text: String, action: String, onClick: () -> Unit) {
 @Composable
 internal fun TodoEditDialog(todo: Todo?, today: LocalDate, onDismiss: () -> Unit, onPermission: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), onPermission)
     if (todo == null) return
@@ -267,6 +270,7 @@ internal fun TodoEditDialog(todo: Todo?, today: LocalDate, onDismiss: () -> Unit
         onSave = { updated ->
             scope.launch {
                 withContext(Dispatchers.IO) { Reminders.save(context, updated) }
+                view.actionFeedback()
                 if (updated.minute != null && !updated.done && !Reminders.canNotify(context)) {
                     permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }

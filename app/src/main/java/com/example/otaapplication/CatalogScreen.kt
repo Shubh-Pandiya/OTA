@@ -29,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import com.example.otaapplication.ui.icons.*
+import com.example.otaapplication.ui.AdaptiveListDetail
+import com.example.otaapplication.ui.actionFeedback
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +45,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -82,6 +85,7 @@ fun CatalogScreen(
     onPartyTabChange: (String, PartyBook.Tab) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(PartyType.BUYER) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -95,16 +99,10 @@ fun CatalogScreen(
         counts = withContext(Dispatchers.IO) { PartyType.entries.associateWith { catalog.count(it) } }
     }
 
-    AnimatedContent(
-        targetState = viewing.takeIf { paymentDeps != null },
-        transitionSpec = {
-            if (targetState != null) {
-                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(120))
-            } else {
-                fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(260)) { it / 3 } + fadeOut(tween(180)))
-            }
-        },
-        contentKey = { it?.id },
+    AdaptiveListDetail(
+        selected = viewing.takeIf { paymentDeps != null },
+        itemKey = { it.id },
+        emptyDetailText = "Choose a buyer or supplier",
         label = "partyDetail"
     ) { shown ->
     if (shown != null && paymentDeps != null) {
@@ -195,6 +193,7 @@ fun CatalogScreen(
             catalog = catalog,
             onDismiss = { editing = null },
             onSaved = { saved ->
+                view.actionFeedback()
                 editing = null
                 localVersion++
                 if (viewing?.id == saved.id) onViewingChange(saved)

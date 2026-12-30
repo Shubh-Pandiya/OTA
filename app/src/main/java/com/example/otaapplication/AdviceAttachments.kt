@@ -4,8 +4,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.otaapplication.ui.rememberLocalPhotoPicker
+import com.example.otaapplication.ui.rememberCameraPermission
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,11 +72,21 @@ internal fun AdviceAttachments(
         }
     }
 
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { import(it) }
+    val gallery = rememberLocalPhotoPicker(::import)
     var cameraFile by remember { mutableStateOf<File?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val file = cameraFile
-        if (taken && file != null) import(Uri.fromFile(file))
+        cameraFile = null
+        if (taken && file != null) import(Uri.fromFile(file)) else file?.delete()
+    }
+    val takePhoto = rememberCameraPermission {
+        val (file, uri) = AdviceImageImport.cameraTarget(context)
+        cameraFile = file
+        runCatching { camera.launch(uri) }.onFailure {
+            cameraFile = null
+            file.delete()
+            Toast.makeText(context, "No camera app found", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,11 +122,7 @@ internal fun AdviceAttachments(
         if (editable) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = {
-                        val (file, uri) = AdviceImageImport.cameraTarget(context)
-                        cameraFile = file
-                        runCatching { camera.launch(uri) }.onFailure { Toast.makeText(context, "No camera app found", Toast.LENGTH_SHORT).show() }
-                    },
+                    onClick = takePhoto,
                     enabled = !importing,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f)
@@ -125,7 +132,7 @@ internal fun AdviceAttachments(
                     Text("Camera")
                 }
                 OutlinedButton(
-                    onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onClick = gallery,
                     enabled = !importing,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f)

@@ -69,6 +69,14 @@ Android 16 or newer is required for current phone releases. Updaters that read t
 SDK show the requirement before downloading; older versions on Android 15 may still attempt the
 update, which Android will refuse without replacing the installed app.
 
+On wide tablet and unfolded displays, Orders, Bills, Advices and Buyers & Suppliers put the list
+and selected record side by side. Sync Settings shows Android's reported reasons for a pending
+background sync, separately from the result of the last sync.
+
+The bill camera uses night capture or a brightened preview when the camera supports it. Bill and
+advice photos can be selected in the embedded Android photo picker when it's available. Bill
+photos are discarded after reading, and advice attachments stay on the phone.
+
 **Home-screen widget.** *OTA today* (light theme) shows today's open to-dos and reminders (ones left from
 earlier days marked *Overdue*), the number of orders not billed (Orders → *Pending*) and of bills with money
 due for over 90 days (Bills → *Over 90 days*), each opening that list, and the next festival within 30 days.

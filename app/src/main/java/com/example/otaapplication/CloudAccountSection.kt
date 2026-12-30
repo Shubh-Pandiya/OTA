@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,12 +43,17 @@ import com.example.otaapplication.cloud.CloudStatus
 import com.example.otaapplication.cloud.CloudSync
 import com.example.otaapplication.cloud.CloudUsage
 import com.example.otaapplication.cloud.StorageAlert
+import com.example.otaapplication.cloud.SyncOutcome
+import com.example.otaapplication.cloud.SyncJobStatus
+import com.example.otaapplication.ui.actionFeedback
 import com.example.otaapplication.data.GstSetting
 import com.example.otaapplication.data.OtaAccounts
 import com.example.otaapplication.data.PaymentMath
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal const val NOT_CONFIGURED_MESSAGE =
     "Cloud is not set up in this build, so staff can't sign in. Rebuild from the latest code: supabase.properties holds the keys (see README)."
@@ -204,8 +210,14 @@ private fun TestAccountBanner() {
 @Composable
 private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val context = LocalContext.current
     val staff by cloud.staff.collectAsState()
     val now = rememberNow()
+    var pendingReasons by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(now, status.lastSyncAt) {
+        pendingReasons = withContext(Dispatchers.IO) { SyncJobStatus.describe(context) }
+    }
     var confirmSignOut by remember { mutableStateOf(false) }
     val isTest = com.example.otaapplication.data.OtaAccounts.isTest(status.email)
     var confirmClear by remember { mutableStateOf(false) }
@@ -264,6 +276,9 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
             busy = status.syncing
         )
         StatusLine(Icons.Default.Autorenew, "Auto-sync on: when the app opens, every 30 s while open, every 15 min in the background")
+        if (!status.syncing && pendingReasons.isNotEmpty()) {
+            StatusLine(Icons.Default.Schedule, "Background sync: ${pendingReasons.joinToString("; ")}")
+        }
         StatusLine(
             Icons.Default.CloudUpload,
             if (status.pending == 0) "All changes uploaded" else "${status.pending} change${if (status.pending == 1) "" else "s"} waiting to upload"
@@ -306,7 +321,7 @@ private fun SignedInPanel(cloud: CloudSync, status: CloudStatus) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
-                onClick = { scope.launch { cloud.syncNow() } },
+                onClick = { scope.launch { if (cloud.syncNow() == SyncOutcome.SUCCESS) view.actionFeedback() } },
                 enabled = !status.syncing,
                 modifier = Modifier.weight(1f).height(46.dp),
                 shape = MaterialTheme.shapes.medium

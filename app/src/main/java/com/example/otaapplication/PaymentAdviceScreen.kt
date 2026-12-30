@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -43,6 +44,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.cloud.AdviceLimitReached
+import com.example.otaapplication.ui.actionFeedback
+import com.example.otaapplication.ui.ListDetailMinWidth
+import com.example.otaapplication.ui.SplitListDetail
+import com.example.otaapplication.ui.UnselectedDetail
 import com.example.otaapplication.data.AdviceDraft
 import com.example.otaapplication.data.AdviceImageFiles
 import com.example.otaapplication.data.AdviceSummary
@@ -119,7 +124,7 @@ fun PaymentAdviceScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val list: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(
                 value = searchText,
@@ -165,9 +170,35 @@ fun PaymentAdviceScreen(
             text = { Text(if (tab == PaymentTab.ADVICES) "New advice" else "Add bill") },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
         )
-    }
+    } }
 
-    PaymentPages(stack = stack, onStackChange = { stack = it }, deps = deps, version = version + remoteChanges, onChanged = { version++ })
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val embedded = maxWidth >= ListDetailMinWidth
+        val showingDetail = when (stack.lastOrNull()) {
+            is PaymentPage.BillView, is PaymentPage.AdviceView -> true
+            else -> false
+        }
+        val pages: @Composable () -> Unit = {
+            PaymentPages(
+                stack = stack, onStackChange = { stack = it }, deps = deps, version = version + remoteChanges,
+                embedded = embedded, onChanged = { version++ }
+            )
+        }
+        if (embedded) {
+            androidx.activity.compose.BackHandler(enabled = showingDetail) { stack = stack.dropLast(1) }
+            SplitListDetail(
+                list = list,
+                detail = {
+                    if (showingDetail) pages()
+                    else UnselectedDetail(if (tab == PaymentTab.BILLS) "Choose a bill" else "Choose an advice")
+                }
+            )
+            if (!showingDetail) pages()
+        } else {
+            list()
+            pages()
+        }
+    }
 }
 
 @Composable
@@ -383,7 +414,8 @@ internal fun AdviceDetailPage(
     version: Int,
     onBack: () -> Unit,
     onOpen: (PaymentPage) -> Unit,
-    onDeleted: () -> Unit
+    onDeleted: () -> Unit,
+    embedded: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -400,6 +432,7 @@ internal fun AdviceDetailPage(
         icon = Icons.Default.Payments,
         onDismiss = onBack,
         onConfirm = null,
+        embedded = embedded,
         navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
         actions = {
             if (advice != null) {
@@ -592,6 +625,7 @@ private class LineState(
 @Composable
 internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, onCancel: () -> Unit, onSaved: (String) -> Unit) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val editingId = page.adviceId
     var ready by remember { mutableStateOf(editingId == null) }
@@ -764,6 +798,7 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
                 }
                 busy = false
                 result.onSuccess { (saved, pdf) ->
+                    view.actionFeedback()
                     if (AdviceNumber.isPending(saved.adviceNo)) {
                         Toast.makeText(context, "Saved offline with a pending number. The advice number and PDF are made on the next sync.", Toast.LENGTH_LONG).show()
                     } else {

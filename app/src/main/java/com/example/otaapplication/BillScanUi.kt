@@ -3,9 +3,6 @@ package com.example.otaapplication
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -27,11 +24,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.cloud.CloudSync
+import com.example.otaapplication.ui.actionFeedback
+import com.example.otaapplication.ui.BillCamera
+import com.example.otaapplication.ui.rememberCameraPermission
+import com.example.otaapplication.ui.rememberLocalPhotoPicker
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillScanParser
 import com.example.otaapplication.data.BillScanParser.Field
@@ -48,6 +50,7 @@ import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnScanCheckContainer
 import com.example.otaapplication.ui.theme.ScanCheckContainer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -106,19 +109,23 @@ object BillScans {
 @Composable
 fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onScanned: (BillScan) -> Unit) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
-    var cameraFile by remember { mutableStateOf<File?>(null) }
+    var cameraVisible by rememberSaveable { mutableStateOf(false) }
 
     fun read(uri: Uri?, photo: File?) {
         if (uri == null) { photo?.delete(); return }
         reading = true
         scope.launch {
-            val outcome = withContext(Dispatchers.Default) { BillScanner.read(context, uri) }
+            val outcome = try {
+                withContext(Dispatchers.Default) { BillScanner.read(context, uri) }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { photo?.delete() }
+            }
             val scan = (outcome as? BillScanner.Outcome.Read)?.let { read ->
                 withContext(Dispatchers.IO) { runCatching { BillScans.interpret(context, read.rows, catalog) }.getOrNull() }
             }
-            withContext(Dispatchers.IO) { photo?.delete() }
             reading = false
             when {
                 outcome is BillScanner.Outcome.ModelUnavailable -> Toast.makeText(
@@ -126,23 +133,17 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
                 ).show()
                 scan == null -> Toast.makeText(context, "Could not read that picture. Type the bill in instead.", Toast.LENGTH_LONG).show()
                 scan.result.isEmpty -> Toast.makeText(context, "No bill details found in that picture. Try a clearer, straight photo.", Toast.LENGTH_LONG).show()
-                else -> onScanned(scan)
+                else -> { view.actionFeedback(); onScanned(scan) }
             }
         }
     }
 
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { read(it, null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val file = cameraFile
-        cameraFile = null
-        if (taken && file != null) read(Uri.fromFile(file), file) else file?.delete()
-    }
-    fun takePhoto() {
-        val (file, uri) = AdviceImageImport.cameraTarget(context)
-        cameraFile = file
-        runCatching { camera.launch(uri) }.onFailure {
-            file.delete()
-            Toast.makeText(context, "No camera app found", Toast.LENGTH_SHORT).show()
+    val gallery = rememberLocalPhotoPicker { read(it, null) }
+    val takePhoto = rememberCameraPermission { cameraVisible = true }
+    if (cameraVisible) {
+        BillCamera(onDismiss = { cameraVisible = false }) { file ->
+            cameraVisible = false
+            read(Uri.fromFile(file), file)
         }
     }
     // From the widget's "Scan bill": straight to the camera, once.
@@ -183,7 +184,7 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = ::takePhoto,
+                            onClick = takePhoto,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -192,7 +193,7 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
                             Text("Camera")
                         }
                         OutlinedButton(
-                            onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            onClick = gallery,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f)
                         ) {
