@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.AdviceNumber
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillDetails
 import com.example.otaapplication.data.DiscountDraft
@@ -385,6 +386,34 @@ fun BillEditorDialog(
     }
     fun bad(text: String) = text.isNotBlank() && (PaymentMath.parse(text) ?: -1.0) < 0
     val linesTotal = PaymentMath.linesTotal(items)
+    val nav = LocalNav.current
+    // Saved bills a new one looks like, waiting on the duplicate warning with its details.
+    var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>>(emptyList()) }
+    var pending by remember { mutableStateOf<BillDetails?>(null) }
+    fun save(details: BillDetails, checkDuplicates: Boolean) {
+        busy = true
+        scope.launch {
+            if (bill == null && checkDuplicates) {
+                val who = supplier.ifBlank { linked.firstOrNull()?.data?.supplier.orEmpty() }
+                val same = existing?.id
+                val matches = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = app.payments.bills().map { DuplicateCheck.SavedBill(it.bill.id, it.bill.billNo, it.supplier, it.bill.billDate, it.bill.amount) }
+                        DuplicateCheck.bills(number, who, details.billDate, details.amount, saved, excludeId = same)
+                    }.getOrDefault(emptyList())
+                }
+                if (matches.isNotEmpty()) { duplicates = matches; busy = false; return@launch }
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (bill == null && attachTo != null && linked.isNotEmpty()) app.orders.attachBill(linked.map { it.id }, number, details)
+                    else app.orders.saveBill(bill?.id, number, details, linked.map { it.id })
+                }
+            }
+                .onSuccess { toast("Bill ${it.billNo} saved"); onSaved(it) }
+                .onFailure { error = it.message; busy = false }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -529,20 +558,17 @@ fun BillEditorDialog(
                     if (fromOrders) "" else SearchText.firstLine(buyer), if (fromOrders) "" else SearchText.firstLine(supplier),
                     transport.trim(), gst, less, localRemark = remark.trim()
                 )
-                busy = true
-                scope.launch {
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            if (bill == null && attachTo != null && linked.isNotEmpty()) app.orders.attachBill(linked.map { it.id }, number, details)
-                            else app.orders.saveBill(bill?.id, number, details, linked.map { it.id })
-                        }
-                    }
-                        .onSuccess { toast("Bill ${it.billNo} saved"); onSaved(it) }
-                        .onFailure { error = it.message; busy = false }
-                }
+                pending = details
+                save(details, checkDuplicates = true)
             }) { Text(if (busy) "Saving…" else "Save bill") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+    if (duplicates.isNotEmpty()) DuplicateWarningDialog(
+        "bill", duplicates,
+        onOpen = { m -> duplicates = emptyList(); onDismiss(); nav.go(Section.BILLS, Target.Bill(m.id)) },
+        onSaveAnyway = { duplicates = emptyList(); pending?.let { save(it, checkDuplicates = false) } },
+        onDismiss = { duplicates = emptyList() }
     )
 }
 

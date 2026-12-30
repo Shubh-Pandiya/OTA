@@ -45,6 +45,8 @@ import com.example.otaapplication.data.BillDiscount
 import com.example.otaapplication.data.DiscountDraft
 import com.example.otaapplication.data.DiscountKind
 import com.example.otaapplication.data.BillPayment
+import com.example.otaapplication.data.BillQuery
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.LocalOrders
 import com.example.otaapplication.data.OrderQuery
@@ -1049,6 +1051,8 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = fal
     val linked = remember { mutableStateListOf<OrderSummary>() }
     var state by remember { mutableStateOf(if (billId == null) BillFieldsState(day = LocalDate.now().toEpochDay()) else null) }
     var busy by remember { mutableStateOf(false) }
+    // Saved bills this new one looks like: shown as a warning; empty after "Save anyway" (no second check).
+    var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>?>(null) }
     // A scan waiting on its verify step, then the one the bill was filled from (learned from on save).
     var verifying by remember { mutableStateOf<BillScan?>(null) }
     var scanned by remember { mutableStateOf<BillScan?>(null) }
@@ -1068,34 +1072,59 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = fal
         if (linked.isEmpty() && (buyer.isBlank() || supplier.isBlank())) add("Enter the buyer and supplier, or link an order.")
         if (s != null && !s.valid) add("Fix the amounts marked in red.")
     }
+    val confirm: () -> Unit = confirm@{
+        val fields = s ?: return@confirm
+        // Parties that match a linked order are left to the order, which keeps the row small.
+        val fromOrders = linked.any { SearchText.partyKey(it.buyer) == SearchText.partyKey(buyer) && SearchText.partyKey(it.supplier) == SearchText.partyKey(supplier) }
+        val details = fields.details().let { if (fromOrders) it else it.copy(buyer = buyer.trim(), supplier = supplier.trim()) }
+        busy = true
+        val scan = scanned
+        val savedSupplier = supplier
+        val check = billId == null && duplicates == null
+        duplicates = null
+        scope.launch {
+            if (check) {
+                val matches = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = deps.payments.bills(BillQuery()).map { DuplicateCheck.SavedBill(it.bill.id, it.bill.billNo, it.supplier, it.bill.billDate, it.bill.amount) }
+                        DuplicateCheck.bills(billNo, savedSupplier.ifBlank { linked.firstOrNull()?.supplier.orEmpty() }, details.billDate, details.amount, saved)
+                    }.getOrDefault(emptyList())
+                }
+                if (matches.isNotEmpty()) {
+                    busy = false
+                    duplicates = matches
+                    return@launch
+                }
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { deps.orders.saveBill(billId, billNo, details, linked.map { it.id }) }.onSuccess { bill ->
+                    if (scan != null) runCatching { BillScans.learn(context.applicationContext, scan, bill, savedSupplier, deps.catalog) }
+                }
+            }
+            busy = false
+            result.onSuccess { bill ->
+                view.actionFeedback()
+                Toast.makeText(context, "Bill ${bill.billNo} saved", Toast.LENGTH_SHORT).show()
+                onDone(bill.id)
+            }.onFailure { Toast.makeText(context, it.message ?: "Could not save the bill", Toast.LENGTH_LONG).show() }
+        }
+    }
+    duplicates?.takeIf { it.isNotEmpty() }?.let { matches ->
+        DuplicateWarningDialog(
+            what = "bill",
+            matches = matches,
+            onOpen = { m -> duplicates = null; onDone(m.id) },
+            onSaveAnyway = { duplicates = emptyList(); confirm() },
+            onDismiss = { duplicates = null }
+        )
+    }
     FormDialog(
         title = if (billId == null) "Add bill" else "Edit bill $billNo",
         icon = Icons.AutoMirrored.Filled.ReceiptLong,
         onDismiss = { onDone(null) },
         confirmEnabled = ready && s != null && problems.isEmpty(),
         busy = busy,
-        onConfirm = {
-            val fields = s ?: return@FormDialog
-            // Parties that match a linked order are left to the order, which keeps the row small.
-            val fromOrders = linked.any { SearchText.partyKey(it.buyer) == SearchText.partyKey(buyer) && SearchText.partyKey(it.supplier) == SearchText.partyKey(supplier) }
-            val details = fields.details().let { if (fromOrders) it else it.copy(buyer = buyer.trim(), supplier = supplier.trim()) }
-            busy = true
-            val scan = scanned
-            val savedSupplier = supplier
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching { deps.orders.saveBill(billId, billNo, details, linked.map { it.id }) }.onSuccess { bill ->
-                        if (scan != null) runCatching { BillScans.learn(context.applicationContext, scan, bill, savedSupplier, deps.catalog) }
-                    }
-                }
-                busy = false
-                result.onSuccess { bill ->
-                    view.actionFeedback()
-                    Toast.makeText(context, "Bill ${bill.billNo} saved", Toast.LENGTH_SHORT).show()
-                    onDone(bill.id)
-                }.onFailure { Toast.makeText(context, it.message ?: "Could not save the bill", Toast.LENGTH_LONG).show() }
-            }
-        }
+        onConfirm = confirm
     ) {
         if (s == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@FormDialog }
         if (billId == null) {

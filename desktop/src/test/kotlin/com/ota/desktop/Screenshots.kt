@@ -1,5 +1,6 @@
 package com.ota.desktop
 
+import com.example.otaapplication.data.DuplicateCheck
 import com.ota.desktop.accounts.AccountsExport
 import com.ota.desktop.accounts.ExportRequest
 import com.ota.desktop.accounts.ExportSheet
@@ -182,6 +183,22 @@ fun main(args: Array<String>) {
     shot("06b-advice-with-claim", at(Section.ADVICES, Target.Advice(claimAdvice.id)))
     shot("06c-advice-with-two-bills", at(Section.ADVICES, Target.Advice(twoBillAdvice.id)))
     shot("07-advice-editor", at(Section.ADVICES, Target.NewAdvice(bill.id)))
+    // A new bill or advice that looks like one already saved: a warning, never a block.
+    run {
+        val savedBills = demo.payments.bills(BillFilter()).map { DuplicateCheck.SavedBill(it.bill.id, it.bill.billNo, it.supplier, it.bill.billDate, it.bill.amount) }
+        val handItem = demo.payments.bills(BillFilter()).first { it.bill.id == handBill.id }
+        val billMatches = DuplicateCheck.bills("RL/8899", handItem.supplier, handBill.billDate, handBill.amount, savedBills)
+        shot("05k-duplicate-bill-warning") {
+            AppShell(app, at(Section.BILLS, Target.Bill(handBill.id)))
+            com.ota.desktop.ui.DuplicateWarningDialog("bill", billMatches, {}, {}, {})
+        }
+        val savedAdvices = demo.payments.search(AdviceFilter()).map { DuplicateCheck.SavedAdvice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.mode, it.reference, it.paid) }
+        val adviceMatches = DuplicateCheck.advices(advice.payDate!!, advice.buyer, advice.supplier, advice.mode, advice.reference, advice.paid, savedAdvices)
+        shot("06d-duplicate-advice-warning") {
+            AppShell(app, at(Section.ADVICES, Target.Advice(advice.id)))
+            com.ota.desktop.ui.DuplicateWarningDialog("advice", adviceMatches, {}, {}, {})
+        }
+    }
     shot("08-buyers-suppliers", at(Section.CATALOG))
     val raymondParty = app.catalog.list(com.example.otaapplication.data.PartyType.SUPPLIER, "Raymond").first()
     val kapoor = app.catalog.list(com.example.otaapplication.data.PartyType.BUYER, "Kapoor").first()

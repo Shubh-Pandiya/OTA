@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.otaapplication.AdviceNumber
 import com.example.otaapplication.OrderNumber
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.AdviceDraft
 import com.example.otaapplication.data.AdviceSummary
 import com.example.otaapplication.data.AdviceTotals
@@ -402,7 +403,11 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
     }
     val canSave = ready && problems.isEmpty() && !busy
 
-    fun save() {
+    // Saved advices a new one looks like, waiting on the duplicate warning.
+    var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>>(emptyList()) }
+
+    fun save(checkDuplicates: Boolean = true) {
+        duplicates = emptyList()
         val draft = AdviceDraft(
             id = editingId, payDate = day!!, buyer = buyer.trim(), supplier = supplier.trim(), mode = mode, reference = reference.trim(),
             balanceAmount = PaymentMath.parse(balanceText), balanceSide = balanceSide, remarks = remarks.trim(),
@@ -410,6 +415,17 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         )
         busy = true
         scope.launch {
+            if (editingId == null && checkDuplicates) {
+                val matches = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = app.payments.search().map {
+                            DuplicateCheck.SavedAdvice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.mode, it.reference, it.paid)
+                        }
+                        DuplicateCheck.advices(draft.payDate, draft.buyer, draft.supplier, draft.mode, draft.reference, AdviceTotals.of(draft.lines.map { it.second }).paid, saved)
+                    }.getOrDefault(emptyList())
+                }
+                if (matches.isNotEmpty()) { duplicates = matches; busy = false; return@launch }
+            }
             runCatching {
                 // New advices take the next FY number from the cloud's advice counter; offline they wait for it.
                 val number = if (editingId == null) app.engine.allocateAdviceNo(draft.payDate) else null
@@ -428,6 +444,13 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
                 .onFailure { toast(it.message ?: "Could not save the advice"); busy = false }
         }
     }
+
+    if (duplicates.isNotEmpty()) DuplicateWarningDialog(
+        "advice", duplicates,
+        onOpen = { m -> duplicates = emptyList(); onDone(m.id) },
+        onSaveAnyway = { save(checkDuplicates = false) },
+        onDismiss = { duplicates = emptyList() }
+    )
 
     confirmPick?.let { pair ->
         AlertDialog(
@@ -459,7 +482,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
             if (editingId == null) "Numbered by the cloud when saved (PA-${OrderNumber.fyPrefix(parseDay(payDate) ?: LocalDate.now())}…)" else null
         ) {
             TextButton(onClick = { onDone(null) }) { IconText(Icons.Default.ArrowBack, "Cancel") }
-            Button(onClick = ::save, enabled = canSave) { IconText(Icons.Default.Check, if (busy) "Saving…" else "Save & make PDF") }
+            Button(onClick = { save() }, enabled = canSave) { IconText(Icons.Default.Check, if (busy) "Saving…" else "Save & make PDF") }
         }
         if (!ready) { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()); return@Column }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {

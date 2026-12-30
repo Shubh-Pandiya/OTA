@@ -55,6 +55,7 @@ import com.example.otaapplication.data.AdviceTotals
 import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.BillListItem
 import com.example.otaapplication.data.BillQuery
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PairBill
 import com.example.otaapplication.data.PartyMatch
@@ -755,61 +756,90 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
         )
     }
 
+    // Saved advices this new one looks like: shown as a warning; empty after "Save anyway" (no second check).
+    var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>?>(null) }
+    val confirm: () -> Unit = {
+        val draft = AdviceDraft(
+            id = editingId,
+            payDate = LocalDate.ofEpochDay(payDay!!),
+            buyer = buyer, supplier = supplier,
+            mode = mode, reference = reference,
+            balanceAmount = PaymentMath.parse(balanceText),
+            balanceSide = balanceSide,
+            remarks = remarks,
+            lines = lines.map { it.billId to it.amounts() },
+            images = images.toList()
+        )
+        busy = true
+        val check = editingId == null && duplicates == null
+        duplicates = null
+        scope.launch {
+            if (check) {
+                val matches = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = deps.payments.search("").map {
+                            DuplicateCheck.SavedAdvice(it.id, it.adviceNo, it.payDate, it.buyer, it.supplier, it.mode, it.reference, it.paid)
+                        }
+                        DuplicateCheck.advices(draft.payDate, draft.buyer, draft.supplier, draft.mode, draft.reference, AdviceTotals.of(draft.lines.map { it.second }).paid, saved)
+                    }.getOrDefault(emptyList())
+                }
+                if (matches.isNotEmpty()) {
+                    busy = false
+                    duplicates = matches
+                    return@launch
+                }
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val saved = if (editingId == null) {
+                        // Numbered by the cloud; offline it is saved pending and numbered on the next sync.
+                        val number = try {
+                            deps.allocateAdviceNo(draft.payDate)
+                        } catch (e: AdviceLimitReached) {
+                            throw e
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AdviceNumber.PENDING
+                        }
+                        deps.payments.save(draft, number)
+                    } else deps.payments.save(draft)
+                    // Keep the PDF on the phone in step with the saved advice, like orders. A pending
+                    // advice gets its PDF with its number, so nothing is shared under a temporary one.
+                    val pdf = if (AdviceNumber.isPending(saved.adviceNo)) null else runCatching { AdvicePdf.write(context, saved) }.getOrNull()
+                    saved to pdf
+                }
+            }
+            busy = false
+            result.onSuccess { (saved, pdf) ->
+                view.actionFeedback()
+                if (AdviceNumber.isPending(saved.adviceNo)) {
+                    Toast.makeText(context, "Saved offline with a pending number. The advice number and PDF are made on the next sync.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, "Advice ${AdviceNumber.display(saved.adviceNo)} saved", Toast.LENGTH_SHORT).show()
+                    // Generated: straight to the share sheet, like orders.
+                    pdf?.let { AdvicePdf.share(context, it, saved.adviceNo) }
+                }
+                onSaved(saved.id)
+            }.onFailure { Toast.makeText(context, it.message ?: "Could not save the advice", Toast.LENGTH_LONG).show() }
+        }
+    }
+    duplicates?.takeIf { it.isNotEmpty() }?.let { matches ->
+        DuplicateWarningDialog(
+            what = "advice",
+            matches = matches,
+            onOpen = { m -> duplicates = null; onSaved(m.id) },
+            onSaveAnyway = { duplicates = emptyList(); confirm() },
+            onDismiss = { duplicates = null }
+        )
+    }
     FormDialog(
         title = if (editingId == null) "New payment advice" else "Edit ${AdviceNumber.display(adviceNo)}",
         icon = Icons.Default.Payments,
         onDismiss = onCancel,
         confirmEnabled = canSave,
         busy = busy,
-        onConfirm = {
-            val draft = AdviceDraft(
-                id = editingId,
-                payDate = LocalDate.ofEpochDay(payDay!!),
-                buyer = buyer, supplier = supplier,
-                mode = mode, reference = reference,
-                balanceAmount = PaymentMath.parse(balanceText),
-                balanceSide = balanceSide,
-                remarks = remarks,
-                lines = lines.map { it.billId to it.amounts() },
-                images = images.toList()
-            )
-            busy = true
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val saved = if (editingId == null) {
-                            // Numbered by the cloud; offline it is saved pending and numbered on the next sync.
-                            val number = try {
-                                deps.allocateAdviceNo(draft.payDate)
-                            } catch (e: AdviceLimitReached) {
-                                throw e
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                AdviceNumber.PENDING
-                            }
-                            deps.payments.save(draft, number)
-                        } else deps.payments.save(draft)
-                        // Keep the PDF on the phone in step with the saved advice, like orders. A pending
-                        // advice gets its PDF with its number, so nothing is shared under a temporary one.
-                        val pdf = if (AdviceNumber.isPending(saved.adviceNo)) null else runCatching { AdvicePdf.write(context, saved) }.getOrNull()
-                        saved to pdf
-                    }
-                }
-                busy = false
-                result.onSuccess { (saved, pdf) ->
-                    view.actionFeedback()
-                    if (AdviceNumber.isPending(saved.adviceNo)) {
-                        Toast.makeText(context, "Saved offline with a pending number. The advice number and PDF are made on the next sync.", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(context, "Advice ${AdviceNumber.display(saved.adviceNo)} saved", Toast.LENGTH_SHORT).show()
-                        // Generated: straight to the share sheet, like orders.
-                        pdf?.let { AdvicePdf.share(context, it, saved.adviceNo) }
-                    }
-                    onSaved(saved.id)
-                }.onFailure { Toast.makeText(context, it.message ?: "Could not save the advice", Toast.LENGTH_LONG).show() }
-            }
-        }
+        onConfirm = confirm
     ) {
         if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@FormDialog }
 

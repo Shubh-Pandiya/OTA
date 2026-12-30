@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -661,4 +662,49 @@ fun revealFile(file: File) {
         if (desktop.isSupported(Desktop.Action.BROWSE_FILE_DIR)) desktop.browseFileDirectory(file)
         else desktop.open(file.parentFile)
     }
+}
+
+/**
+ * Warns that a new [what] looks like one already saved, listing [matches]. Only a warning: Save
+ * anyway saves it as entered, Open existing shows the (clicked or first) saved one, Cancel goes back.
+ */
+@Composable
+fun DuplicateWarningDialog(
+    what: String,
+    matches: List<com.example.otaapplication.data.DuplicateCheck.Match>,
+    onOpen: (com.example.otaapplication.data.DuplicateCheck.Match) -> Unit,
+    onSaveAnyway: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Warning, null, tint = Brand.Amber) },
+        title = { Text("Already entered?") },
+        text = {
+            Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (matches.size == 1) "This $what looks like one saved before. Check it isn't entered twice."
+                    else "This $what looks like ${matches.size} saved before. Check it isn't entered twice."
+                )
+                matches.take(8).forEach { m ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Brand.SaffronTint)
+                            .clickable { onOpen(m) }.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(m.title, fontWeight = FontWeight.SemiBold)
+                        if (m.detail.isNotBlank()) Text(m.detail, style = MaterialTheme.typography.bodySmall, color = Brand.Muted)
+                        Text(m.reason, style = MaterialTheme.typography.labelSmall, color = Brand.SaffronDark)
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onSaveAnyway) { Text("Save anyway") } },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                OutlinedButton(onClick = { onOpen(matches.first()) }) { Text("Open existing") }
+            }
+        },
+        containerColor = Color.White
+    )
 }

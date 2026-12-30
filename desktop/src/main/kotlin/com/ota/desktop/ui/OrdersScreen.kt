@@ -62,6 +62,7 @@ import com.example.otaapplication.QtyUnit
 import com.example.otaapplication.Units
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillStatusFilter
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.PartyType
 import com.example.otaapplication.data.SearchText
 import com.ota.desktop.AppPaths
@@ -279,11 +280,25 @@ internal fun OrderEditor(row: OrderRow?, onDone: (String?) -> Unit) {
 
     fun setItem(i: Int, item: OrderItem) { data = data.copy(items = data.items.toMutableList().also { it[i] = item }) }
 
-    fun save() {
+    // Saved orders a new one looks like, waiting on the duplicate warning.
+    var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>>(emptyList()) }
+
+    fun save(checkDuplicates: Boolean = true) {
         tried = true
         if (dateBad) { toast("Enter the order date as dd-mm-yyyy"); return }
         saving = true
+        duplicates = emptyList()
         scope.launch {
+            if (row == null && checkDuplicates) {
+                val day = parseDay(data.date)!!
+                val matches = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = app.orders.list(OrderFilter(from = day, to = day)).map { DuplicateCheck.SavedOrder(it.id, it.orderNo, it.data) }
+                        DuplicateCheck.orders(data, saved)
+                    }.getOrDefault(emptyList())
+                }
+                if (matches.isNotEmpty()) { duplicates = matches; saving = false; return@launch }
+            }
             runCatching {
                 // New orders take the next agency-wide number from the cloud; offline they wait for it.
                 val number = if (row == null) app.engine.allocateOrderNo(parseDay(data.date)!!) else null
@@ -302,10 +317,16 @@ internal fun OrderEditor(row: OrderRow?, onDone: (String?) -> Unit) {
         }
     }
 
+    if (duplicates.isNotEmpty()) DuplicateWarningDialog(
+        "order", duplicates,
+        onOpen = { m -> duplicates = emptyList(); onDone(m.id) },
+        onSaveAnyway = { save(checkDuplicates = false) },
+        onDismiss = { duplicates = emptyList() }
+    )
     Column(Modifier.fillMaxSize()) {
         PageHeader(if (row == null) "New order" else "Edit order ${OrderNumber.display(row.orderNo)}", if (row == null) "The order number is assigned by the cloud when you save" else null) {
             TextButton(onClick = { onDone(null) }) { IconText(Icons.Default.ArrowBack, "Cancel") }
-            Button(onClick = ::save, enabled = !saving) { IconText(Icons.Default.Check, if (saving) "Saving…" else "Save & make PDF") }
+            Button(onClick = { save() }, enabled = !saving) { IconText(Icons.Default.Check, if (saving) "Saving…" else "Save & make PDF") }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Panel(Modifier.fillMaxWidth(), title = "Order") {

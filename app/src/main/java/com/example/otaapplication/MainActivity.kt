@@ -95,6 +95,7 @@ import com.example.otaapplication.cloud.SyncOutcome
 import com.example.otaapplication.data.BillQuery
 import com.example.otaapplication.data.CatalogRepository
 import com.example.otaapplication.data.HomeStats
+import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.OrderQuery
 import com.example.otaapplication.data.LocalOrders
 import com.example.otaapplication.data.OrderJson
@@ -403,6 +404,8 @@ class MainActivity : ComponentActivity() {
         // uuid of the order reopened from history; saving updates that order in place.
         var focusedUuid by remember { mutableStateOf<String?>(null) }
         var isGenerating by remember { mutableStateOf(false) }
+        // A new order that looks like one already saved, waiting on the duplicate warning.
+        var orderDuplicates by remember { mutableStateOf<Pair<OrderFormData, List<DuplicateCheck.Match>>?>(null) }
         val resumed = resumeTick
         val cloudStatus by cloud.status.collectAsState()
         val remoteCatalogChanges by cloud.catalogChanges.collectAsState()
@@ -625,37 +628,71 @@ class MainActivity : ComponentActivity() {
                             reduceMotion = reduceMotion
                         )
                         Screen.Insights -> InsightsScreen(stats = homeStats, actions = homeActions)
-                        Screen.OrderEntry -> OrderFormScreen(
-                            // New orders get their number from the cloud when saved; orders reopened
-                            // from history keep their original one.
-                            formData = focusedOrderState ?: formData,
-                            onFormChange = { if (focusedOrderState != null) focusedOrderState = it else formData = it },
-                            isNewOrder = focusedOrderState == null,
-                            isGenerating = isGenerating,
-                            catalog = catalogRepository,
-                            onOpenSyncSettings = { currentScreen = Screen.SyncSettings },
-                            onGeneratePdf = { data ->
+                        Screen.OrderEntry -> {
+                            // A new order is first checked against saved ones; [checkDuplicates] false is "Save anyway".
+                            fun generate(data: OrderFormData, checkDuplicates: Boolean) {
                                 val isNewOrder = focusedOrderState == null
-                                if (!isGenerating) {
-                                    isGenerating = true
-                                    val existingUuid = focusedUuid
-                                    scope.launch {
-                                        val saved = if (isNewOrder) saveNewOrder(data) else saveEditedOrder(data, existingUuid)
-                                        val ok = saved.ok
-                                        if (ok) view.actionFeedback()
-                                        Toast.makeText(this@MainActivity, saved.message, if (ok && saved.pdf == null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
-                                        // Generated: straight to the share sheet. A pending order has no PDF yet.
-                                        saved.pdf?.let { shareOrderPdf(it, saved.offerNo) }
-                                        if (ok) {
-                                            focusedOrderState = null
-                                            focusedUuid = null
-                                            formData = OrderFormData()
+                                if (isGenerating) return
+                                isGenerating = true
+                                orderDuplicates = null
+                                val existingUuid = focusedUuid
+                                scope.launch {
+                                    if (isNewOrder && checkDuplicates) {
+                                        val matches = withContext(Dispatchers.IO) {
+                                            runCatching { orderDuplicatesOf(data) }
+                                                .onFailure { android.util.Log.w("OrderEntry", "Duplicate check failed", it) }
+                                                .getOrDefault(emptyList())
                                         }
-                                        isGenerating = false
+                                        if (matches.isNotEmpty()) {
+                                            orderDuplicates = data to matches
+                                            isGenerating = false
+                                            return@launch
+                                        }
                                     }
+                                    val saved = if (isNewOrder) saveNewOrder(data) else saveEditedOrder(data, existingUuid)
+                                    val ok = saved.ok
+                                    if (ok) view.actionFeedback()
+                                    Toast.makeText(this@MainActivity, saved.message, if (ok && saved.pdf == null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+                                    // Generated: straight to the share sheet. A pending order has no PDF yet.
+                                    saved.pdf?.let { shareOrderPdf(it, saved.offerNo) }
+                                    if (ok) {
+                                        focusedOrderState = null
+                                        focusedUuid = null
+                                        formData = OrderFormData()
+                                    }
+                                    isGenerating = false
                                 }
                             }
-                        )
+                            OrderFormScreen(
+                                // New orders get their number from the cloud when saved; orders reopened
+                                // from history keep their original one.
+                                formData = focusedOrderState ?: formData,
+                                onFormChange = { if (focusedOrderState != null) focusedOrderState = it else formData = it },
+                                isNewOrder = focusedOrderState == null,
+                                isGenerating = isGenerating,
+                                catalog = catalogRepository,
+                                onOpenSyncSettings = { currentScreen = Screen.SyncSettings },
+                                onGeneratePdf = { data -> generate(data, checkDuplicates = true) }
+                            )
+                            orderDuplicates?.let { (pending, matches) ->
+                                DuplicateWarningDialog(
+                                    what = "order",
+                                    matches = matches,
+                                    onOpen = { m ->
+                                        orderDuplicates = null
+                                        scope.launch {
+                                            val order = withContext(Dispatchers.IO) { runCatching { orderRepository.order(m.id) }.getOrNull() }
+                                            if (order != null) {
+                                                orderFromParty = order
+                                                currentScreen = Screen.OrderHistory
+                                            }
+                                        }
+                                    },
+                                    onSaveAnyway = { generate(pending, checkDuplicates = false) },
+                                    onDismiss = { orderDuplicates = null }
+                                )
+                            }
+                        }
                         Screen.OrderHistory -> OrderHistoryScreen(
                             activity = this@MainActivity,
                             orders = orderRepository,
@@ -813,6 +850,16 @@ class MainActivity : ComponentActivity() {
         val offerNo = withContext(Dispatchers.IO) { uuid?.let { localOrders.get(it)?.offerNo } } ?: data.offerNo
         return if (saved.pdf == null) GeneratedOrder(true, "Order saved. Its number and PDF are made on the next sync.")
         else GeneratedOrder(true, "Order $offerNo saved", saved.pdf, offerNo)
+    }
+
+    /** Saved orders of [data]'s date that look like it (see [DuplicateCheck.orders]). */
+    private fun orderDuplicatesOf(data: OrderFormData): List<DuplicateCheck.Match> {
+        val day = OrderNumber.parseOrderDate(data.date) ?: return emptyList()
+        syncOrderIndex()
+        val saved = orderRepository.search(OrderQuery(from = day, to = day)).mapNotNull { o ->
+            o.uuid?.let(localOrders::get)?.let { DuplicateCheck.SavedOrder(o.id, o.offerNo, it) }
+        }
+        return DuplicateCheck.orders(data, saved)
     }
 
     /**
