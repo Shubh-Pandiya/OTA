@@ -3,7 +3,9 @@ package com.ota.desktop
 import com.ota.desktop.db.EmbeddedDb
 import com.ota.desktop.db.Kv
 import com.ota.desktop.db.Migrations
+import com.ota.desktop.db.exec
 import com.ota.desktop.db.one
+import com.ota.desktop.update.DataSnapshot
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -25,6 +27,23 @@ class EmbeddedDbTest {
         assertEquals("2", kv["a"])
         kv["a"] = null
         assertEquals(null, kv["a"])
+    }
+
+    @Test
+    fun upgradeFixtureSeedsAdvicesBeforeTheChequeMigration() {
+        val db = TestDb.fresh()
+        db.read { c -> c.exec("drop schema ota_test cascade; drop schema public cascade; create schema public") }
+        Migrations.run(db, Migrations.files.take(3).map { name ->
+            name to { checkNotNull(Migrations::class.java.getResource("/db/$name")).readText() }
+        })
+        seedForUpgrade(db)
+        val oldAdvices = DataSnapshot.take(db).getValue("payment_advices")
+        db.read { c ->
+            assertTrue(c.one("select count(*) from payment_advices") { it.getInt(1) }!! > 0)
+            assertEquals(0, c.one("select count(*) from information_schema.columns where table_name = 'payment_advices' and column_name = 'cheque_details'") { it.getInt(1) })
+        }
+        Migrations.run(db)
+        assertEquals(oldAdvices, DataSnapshot.take(db).getValue("payment_advices"))
     }
 
     @Test

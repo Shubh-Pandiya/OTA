@@ -26,25 +26,7 @@ fun main(args: Array<String>) {
         Db(server::connect).use { db ->
             when (mode) {
                 "seed" -> {
-                    // This build's code reads columns that later migrations add; the old schema gets
-                    // them only while seeding (all left empty) and loses them again afterwards.
-                    val added = NEWER_COLUMNS.filter { (t, col, _) -> hasTable(db, t) && !hasColumn(db, t, col) }
-                    added.forEach { (t, col, type) -> db.read { c -> c.createStatement().use { it.execute("alter table $t add column $col $type") } } }
-                    val demo = DemoData(db).seed()
-                    demo.orders.create(demo.orders.list().first().data.copy(remarks = "Saved offline, waiting for its number"), "")
-                    db.read { c ->
-                        c.createStatement().use { st ->
-                            // Most of it was uploaded long ago; the newest work has not been yet.
-                            for (t in listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines")) {
-                                st.execute(
-                                    "update $t set sync_pending = false, server_updated_at = '2026-10-01T10:00:00.000000Z' " +
-                                        "where id in (select id from $t where not deleted order by client_updated_at, id limit (select count(*) * 2 / 3 from $t))" +
-                                        if (t == "orders") " and order_no <> ''" else ""
-                                )
-                            }
-                        }
-                    }
-                    added.forEach { (t, col, _) -> db.read { c -> c.createStatement().use { it.execute("alter table $t drop column $col") } } }
+                    seedForUpgrade(db)
                     println("seeded: " + DataSnapshot.take(db).filterKeys { it != "kv" })
                 }
                 "seed-accounts" -> {
@@ -81,11 +63,35 @@ fun main(args: Array<String>) {
     exitProcess(code)
 }
 
-/** Repeated ids or numbers across the synced tables and, on 1.4.0+ data, the local books. */
+internal fun seedForUpgrade(db: Db) {
+    // The old schema gets newer columns only while seeding; the installer must still migrate it.
+    val added = NEWER_COLUMNS.filter { (t, col, _) -> hasTable(db, t) && !hasColumn(db, t, col) }
+    added.forEach { (t, col, type) -> db.read { c -> c.createStatement().use { it.execute("alter table $t add column $col $type") } } }
+    try {
+        val demo = DemoData(db).seed()
+        demo.orders.create(demo.orders.list().first().data.copy(remarks = "Saved offline, waiting for its number"), "")
+        db.read { c ->
+            c.createStatement().use { st ->
+                // Most of it was uploaded long ago; the newest work has not been yet.
+                for (t in listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines")) {
+                    st.execute(
+                        "update $t set sync_pending = false, server_updated_at = '2026-10-01T10:00:00.000000Z' " +
+                            "where id in (select id from $t where not deleted order by client_updated_at, id limit (select count(*) * 2 / 3 from $t))" +
+                            if (t == "orders") " and order_no <> ''" else ""
+                    )
+                }
+            }
+        }
+    } finally {
+        added.forEach { (t, col, _) -> db.read { c -> c.createStatement().use { it.execute("alter table $t drop column $col") } } }
+    }
+}
+
 /** (table, column, type) added by migrations after 1.11.x: nullable or with a default. */
 private val NEWER_COLUMNS = listOf(Triple("bills", "gst_percent", "numeric"), Triple("bills", "discounts", "jsonb"), Triple("bills", "local_remark", "text")) +
     listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines").map { Triple(it, "cloud_rev", "bigint not null default 0") } +
-    listOf(Triple("pending_deletions", "base_rev", "bigint not null default -1"), Triple("pending_deletions", "root_tbl", "text"), Triple("pending_deletions", "root_id", "uuid"))
+    listOf(Triple("pending_deletions", "base_rev", "bigint not null default -1"), Triple("pending_deletions", "root_tbl", "text"),
+        Triple("pending_deletions", "root_id", "uuid"), Triple("payment_advices", "cheque_details", "jsonb"))
 
 private fun hasTable(db: Db, table: String): Boolean = db.read { c ->
     c.one("select count(*) from information_schema.tables where table_schema = 'public' and table_name = ?", table) { it.getInt(1) }!! > 0
@@ -95,6 +101,7 @@ private fun hasColumn(db: Db, table: String, column: String): Boolean = db.read 
     c.one("select count(*) from information_schema.columns where table_schema = 'public' and table_name = ? and column_name = ?", table, column) { it.getInt(1) }!! > 0
 }
 
+/** Repeated ids or numbers across the synced tables and, on 1.4.0+ data, the local books. */
 fun duplicates(db: Db): Int {
     return db.read { c ->
         val books = c.one("select count(*) from information_schema.tables where table_name = 'acc_vouchers'") { it.getInt(1) } == 1
