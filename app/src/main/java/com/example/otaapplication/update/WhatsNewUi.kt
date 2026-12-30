@@ -1,7 +1,7 @@
 package com.example.otaapplication.update
 
 import android.content.Context
-import android.os.Build
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,8 +43,7 @@ class WhatsNewNotes(context: Context) {
     /** The notes to show now for [current], or null; a fresh install just records the version. */
     fun onLaunch(current: String): List<WhatsNew.Release>? {
         val upgraded = runCatching {
-            val info = if (Build.VERSION.SDK_INT >= 33) app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
-            else @Suppress("DEPRECATION") app.packageManager.getPackageInfo(app.packageName, 0)
+            val info = app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
             info.lastUpdateTime > info.firstInstallTime
         }.getOrDefault(false)
         return when (val d = WhatsNew.decide(all, prefs.getString(KEY_SEEN, null), current, upgraded)) {

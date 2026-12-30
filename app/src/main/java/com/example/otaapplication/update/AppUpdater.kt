@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.edit
 import com.example.otaapplication.BuildConfig
@@ -31,6 +32,7 @@ sealed interface UpdateState {
     /** The user asked and this is the newest version. */
     data object UpToDate : UpdateState
     data class Available(val release: PhoneRelease) : UpdateState
+    data class UnsupportedAndroid(val minSdk: Int) : UpdateState
     /** Android must first allow this app to install updates ("Install unknown apps"). */
     data class NeedsPermission(val release: PhoneRelease) : UpdateState
     /** Uploading this phone's unsynced changes before the update. */
@@ -76,9 +78,11 @@ class AppUpdater private constructor(private val context: Context) {
                 return
             }
             prefs.edit { putLong(KEY_LAST_CHECK, System.currentTimeMillis()) }
+            val requiredSdk = release?.requiredSdk(Build.VERSION.SDK_INT)
             _state.value = when {
                 release == null -> if (manual) UpdateState.UpToDate else UpdateState.Idle
                 !manual && snoozed(release) -> UpdateState.Idle
+                requiredSdk != null -> UpdateState.UnsupportedAndroid(requiredSdk)
                 else -> UpdateState.Available(release)
             }
         } finally {
@@ -113,6 +117,10 @@ class AppUpdater private constructor(private val context: Context) {
     suspend fun update(release: PhoneRelease, sync: suspend () -> String?) {
         if (!lock.tryLock()) return
         try {
+            release.requiredSdk(Build.VERSION.SDK_INT)?.let {
+                _state.value = UpdateState.UnsupportedAndroid(it)
+                return
+            }
             if (!canInstall()) {
                 _state.value = UpdateState.NeedsPermission(release)
                 return

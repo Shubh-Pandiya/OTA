@@ -40,7 +40,7 @@ Use JDK 21 and, for Android, the SDK configured in `app/build.gradle.kts`. From 
 
 ## Invariants
 
-- Light theme only; Android `minSdk = 35`.
+- Light theme only; Android `minSdk = 36` (Android 16).
 - User deletes are hard deletes, require confirmation, and propagate to other devices through sync. Tombstones are sync metadata, not soft-deleted rows.
 - Only text syncs, including compact structured records. Images, raw OCR, PDFs, Accounts books and other local-only data never go to the cloud. Keep cloud rows tiny for Supabase's free tier.
 - Test login: `testuser1@ota.com`. Never record passwords. Its `test_` tables and T-numbers keep test data separate; don't use production rows for testing.

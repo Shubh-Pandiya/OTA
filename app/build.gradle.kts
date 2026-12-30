@@ -62,7 +62,7 @@ android {
 
     defaultConfig {
         applicationId = if (legacyBridge) oldAppId else newAppId
-        minSdk = 35
+        minSdk = 36
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion

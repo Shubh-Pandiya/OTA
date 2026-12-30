@@ -1,5 +1,6 @@
 package com.example.otaapplication.update
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -55,6 +56,7 @@ fun UpdateDialog(
             Icon(
                 when (state) {
                     is UpdateState.Failed -> Icons.Default.Warning
+                    is UpdateState.UnsupportedAndroid -> Icons.Default.Warning
                     UpdateState.UpToDate -> Icons.Default.CheckCircle
                     else -> Icons.Default.Refresh
                 },
@@ -68,6 +70,10 @@ fun UpdateDialog(
                     UpdateState.Checking -> "Checking for updates"
                     UpdateState.UpToDate -> "OTA Business is up to date"
                     is UpdateState.Failed -> "Update didn't finish"
+                    is UpdateState.UnsupportedAndroid -> when (state.minSdk) {
+                        Build.VERSION_CODES.BAKLAVA -> "This update needs Android 16"
+                        else -> "This update needs Android API level ${state.minSdk}"
+                    }
                     is UpdateState.NeedsPermission -> "Allow updates"
                     else -> "Update available"
                 }
@@ -121,6 +127,8 @@ fun UpdateDialog(
                             Text(s.message)
                             Text("The app on this phone and all its data are unchanged.", style = MaterialTheme.typography.bodySmall)
                         }
+                        is UpdateState.UnsupportedAndroid ->
+                            Text("Update Android to install this version. The app on this phone and all its data are unchanged.")
                         UpdateState.Idle -> Unit
                     }
                 }
@@ -132,7 +140,8 @@ fun UpdateDialog(
                 is UpdateState.NeedsPermission -> Button(onClick = onAllow) { Text("Open settings") }
                 is UpdateState.Failed -> state.release?.let { r -> Button(onClick = { onUpdate(r) }) { Text("Try again") } }
                     ?: TextButton(onClick = onDismiss) { Text("OK") }
-                UpdateState.UpToDate, is UpdateState.Installing -> TextButton(onClick = onDismiss) { Text("OK") }
+                UpdateState.UpToDate, is UpdateState.Installing, is UpdateState.UnsupportedAndroid ->
+                    TextButton(onClick = onDismiss) { Text("OK") }
                 else -> Unit
             }
         },

@@ -1,5 +1,6 @@
 package com.example.otaapplication.update
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -42,6 +43,20 @@ class PhoneReleasesTest {
         assertEquals("abcdef", r.apk.sha256)
         assertEquals("https://dl/sums", r.checksumsUrl)
         assertEquals("Notes for android-v1.2.0", r.notes)
+        assertNull(r.requiredSdk(deviceSdk = 35))
+    }
+
+    @Test
+    fun detectsAnIncompatibleAndroidVersionWithoutShowingTheMetadataInNotes() {
+        val published = JSONObject(release("phone-v2.0.26")).put(
+            "body", "Android 16 is required.\r\n\r\n<!-- ota-min-sdk: 36 -->\r\n"
+        )
+        val r = PhoneReleases.newer("[$published]", currentCode = 20025, prefix = PhoneReleases.PREFIX)!!
+
+        assertEquals(36, r.requiredSdk(deviceSdk = 35))
+        assertNull(r.requiredSdk(deviceSdk = 36))
+        assertNull(r.requiredSdk(deviceSdk = 37))
+        assertEquals("Android 16 is required.", r.notes)
     }
 
     @Test

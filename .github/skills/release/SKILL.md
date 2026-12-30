@@ -15,4 +15,6 @@ description: Prepare, publish, and verify a phone or desktop OTA release.
    (cd "$assets_dir" && shasum -a 256 -c SHA256SUMS.txt)
    ```
 
+   For phone releases, CI appends `<!-- ota-min-sdk: N -->` to the GitHub release notes using the APK's actual minimum SDK. The in-app updater reads this marker; do not remove or edit it.
+
 6. If publishing fails after a push, inspect `gh run list --branch "$tag"` and `gh release view "$tag"` before retrying. Don't move or overwrite an existing release tag.

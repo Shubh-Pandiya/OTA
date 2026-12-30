@@ -32,8 +32,11 @@ data class PhoneRelease(
     val notes: String,
     val page: String,
     val apk: ApkAsset,
-    val checksumsUrl: String?
-)
+    val checksumsUrl: String?,
+    val minSdk: Int?
+) {
+    fun requiredSdk(deviceSdk: Int): Int? = minSdk?.takeIf { it > deviceSdk }
+}
 
 /**
  * Phone releases published on GitHub; the repository is public. The app signed with the release key
@@ -44,6 +47,8 @@ object PhoneReleases {
     const val LEGACY_PREFIX = "android-v"
     const val PREFIX = "phone-v"
     const val CHECKSUMS = "SHA256SUMS.txt"
+
+    private val minSdkMarker = Regex("""<!-- ota-min-sdk: ([1-9]\d*) -->""")
 
     /** Published (not draft, not pre-release) phone releases tagged [prefix] that carry an APK. */
     fun parse(json: String, prefix: String): List<PhoneRelease> {
@@ -62,7 +67,11 @@ object PhoneReleases {
                 )
             } ?: return@mapNotNull null
             val sums = assets.firstOrNull { it.optString("name") == CHECKSUMS }?.optString("browser_download_url")
-            PhoneRelease(version, tag, r.optString("body").trim(), r.optString("html_url"), apk, sums)
+            val body = r.optString("body").lineSequence().toList()
+            val minSdk = body.mapNotNull { minSdkMarker.matchEntire(it.trim()) }.lastOrNull()
+                ?.groupValues?.get(1)?.toIntOrNull()
+            val notes = body.filterNot { minSdkMarker.matches(it.trim()) }.joinToString("\n").trim()
+            PhoneRelease(version, tag, notes, r.optString("html_url"), apk, sums, minSdk)
         }
     }
 

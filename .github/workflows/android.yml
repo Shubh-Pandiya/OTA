@@ -121,8 +121,12 @@ jobs:
         run: |
           version=${{ steps.version.outputs.version }}
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          aapt2="$(dirname "$apksigner")/aapt2"
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/OTA-Business-$version.apk"
+          min_sdk=$("$aapt2" dump badging "out/OTA-Business-$version.apk" | sed -En "s/^(minSdkVersion|sdkVersion):'([0-9]+)'$/\\2/p")
+          [[ "$min_sdk" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Could not read the APK's minimum SDK"; exit 1; }
+          printf '%s\n' "$min_sdk" > out/min-sdk.txt
           "$apksigner" verify --print-certs "out/OTA-Business-$version.apk" | tee out/signer.txt
           if [[ "$GITHUB_REF" == refs/tags/* ]] && ! grep -qi "certificate SHA-256 digest: ${{ steps.version.outputs.cert }}" out/signer.txt; then
             echo "::error::The APK is not signed with the expected key (${{ steps.version.outputs.cert }})."
@@ -171,6 +175,7 @@ jobs:
           notes=$(mktemp)
           if [[ "$tag" == phone-v* ]]; then title="OTA Business phone app $version"; else title="OTA Business Android $version (move to the new app)"; fi
           if [ -f "app/release-notes/$version.md" ]; then cat "app/release-notes/$version.md" > "$notes"; else echo "OTA Business phone app $version." > "$notes"; fi
+          printf '\n\n<!-- ota-min-sdk: %s -->\n' "$(cat dist/min-sdk.txt)" >> "$notes"
           printf '\n\n%s\n' "Signing certificate SHA-256: \`$cert\`" >> "$notes"
           files=(out/*)
           # Not marked "Latest": that stays the desktop release, which the README links to.

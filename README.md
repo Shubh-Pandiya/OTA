@@ -13,7 +13,7 @@ order data.
 
 ## Build
 
-Requirements: Android Studio (or JDK 21 + Android SDK), minSdk 35 (Android 15+).
+Requirements: Android Studio (or JDK 21 + Android SDK), minSdk 36 (Android 16+).
 
 ```bash
 ./gradlew assembleDebug        # APK in app/build/outputs/apk/debug/
@@ -64,6 +64,10 @@ package, a newer version (no downgrades) and, for the new app, the release certi
 update (after sign-in and the lock) a short *What's new* note lists that version's changes, combined
 newest first when versions were skipped; never after a fresh install. The last version shown is kept on
 the phone only; *App updates → What's new in this version* reopens it.
+
+Android 16 or newer is required for current phone releases. Updaters that read the release's minimum
+SDK show the requirement before downloading; older versions on Android 15 may still attempt the
+update, which Android will refuse without replacing the installed app.
 
 **Home-screen widget.** *OTA today* (light theme) shows today's open to-dos and reminders (ones left from
 earlier days marked *Overdue*), the number of orders not billed (Orders → *Pending*) and of bills with money
