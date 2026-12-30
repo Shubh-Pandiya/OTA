@@ -1,6 +1,11 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.1
+- Works better on small or zoomed laptop screens: the side menu scrolls so Sync, Export and Sign out are always reachable, and page buttons move under the title when space is short.
+- Add bill, payment advice and Accounts tabs stay readable on small windows.
+- Party names you type while a bill loads in a new payment advice are kept, and a very large amount typed in a voucher no longer breaks Accounts.
+
 1.18.0
 - Accounts → Reports has a GST summary: pick a month, quarter or financial year to see each supplier's bills, taxable value, GST and bill total by GST rate, ready to check against their GST filings.
 - Open a row to see its bills, and share the summary as Excel, CSV or PDF.
