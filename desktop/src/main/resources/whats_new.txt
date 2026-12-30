@@ -1,6 +1,9 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.17.11
+- Sync & Cloud checks your records against the cloud about once a month. Run it anytime with Check now. It restores missing copies when safe and lists different versions for you to review.
+
 1.17.10
 - Open Search in the sidebar to find orders, bills and payment advices together by party, particulars, LR number, transport, cheque or transaction number, or amount.
 
