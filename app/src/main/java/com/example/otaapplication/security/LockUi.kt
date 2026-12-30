@@ -1,9 +1,9 @@
 package com.example.otaapplication.security
 
-import android.content.Context
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
-import android.os.CancellationSignal
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -30,8 +30,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Face
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -67,28 +70,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.otaapplication.FormSection
+import com.example.otaapplication.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-fun biometricAvailable(context: Context): Boolean = runCatching {
-    context.getSystemService(BiometricManager::class.java)
-        ?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
-}.getOrDefault(false)
-
-private fun promptBiometric(context: Context, onSuccess: () -> Unit) {
-    val executor = context.mainExecutor
-    runCatching {
-        BiometricPrompt.Builder(context)
-            .setTitle("Unlock OTA Business")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Use PIN", executor) { _, _ -> }
-            .build()
-            .authenticate(CancellationSignal(), executor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = onSuccess()
-            })
-    }
-}
 
 /**
  * Hosts the lock in its own full-screen window. Forms such as Add bill are dialog windows above the
@@ -120,7 +105,7 @@ fun LockWindow(onBack: () -> Unit, content: @Composable () -> Unit) {
 }
 
 /**
- * Covers the app until the PIN (or a fingerprint) is given. [verifyPassword] checks the cloud
+ * Covers the app until the PIN or biometrics are verified. [verifyPassword] checks the cloud
  * password for "Forgot PIN" and returns an error message, or null when it was right.
  */
 @Composable
@@ -132,9 +117,35 @@ fun LockScreen(lock: AppLock, email: String?, verifyPassword: suspend (String) -
     var checking by remember { mutableStateOf(false) }
     var forgot by remember { mutableStateOf(false) }
     val shake = remember { Animatable(0f) }
-    val canBiometric = remember { lock.biometric && biometricAvailable(context) }
+    val lifecycle = rememberBiometricLifecycleOwner()
+    val locked by lock.locked.collectAsState()
+    var retry by remember { mutableStateOf(0) }
+    var canBiometric by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { if (canBiometric) promptBiometric(context) { lock.unlock() } }
+    LaunchedEffect(lifecycle, locked, retry) {
+        if (!locked) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (forgot || !lock.biometric) return@repeatOnLifecycle
+            val status = biometricStatus(context)
+            canBiometric = status == BiometricStatus.Ready
+            if (!canBiometric) {
+                message = if (status == BiometricStatus.NotEnrolled) {
+                    "Biometrics are no longer enrolled. Use your app PIN."
+                } else {
+                    "Biometric unlock is unavailable. Use your app PIN."
+                }
+                return@repeatOnLifecycle
+            }
+            message = null
+            when (val result = authenticateBiometric(context, "Unlock OTA Business")) {
+                BiometricResult.Verified -> if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    lock.unlockWithBiometric()
+                }
+                BiometricResult.Cancelled -> Unit
+                is BiometricResult.Unavailable -> message = result.message
+            }
+        }
+    }
 
     fun submit(value: String) {
         checking = true
@@ -194,12 +205,12 @@ fun LockScreen(lock: AppLock, email: String?, verifyPassword: suspend (String) -
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.height(48.dp)
             )
             Keypad(
                 onDigit = ::press,
                 onBack = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
-                onBiometric = if (canBiometric) ({ promptBiometric(context) { lock.unlock() } }) else null
+                onBiometric = if (canBiometric && !checking) ({ retry++ }) else null
             )
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = { forgot = true }) { Text("Forgot PIN?") }
@@ -222,7 +233,10 @@ private fun Keypad(onDigit: (Char) -> Unit, onBack: () -> Unit, onBiometric: (()
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { row.forEach { d -> Key(d.toString()) { onDigit(d) } } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            if (onBiometric != null) Key(icon = { Icon(Icons.Default.Face, contentDescription = "Unlock with fingerprint") }, onClick = onBiometric)
+            if (onBiometric != null) Key(
+                icon = { Icon(painterResource(R.drawable.ic_fingerprint), contentDescription = "Unlock with biometrics") },
+                onClick = onBiometric
+            )
             else Spacer(Modifier.size(72.dp))
             Key("0") { onDigit('0') }
             Key(icon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Delete digit") }, onClick = onBack)
@@ -277,15 +291,36 @@ private fun ForgotPinDialog(email: String?, verifyPassword: suspend (String) -> 
     )
 }
 
-/** Sync Settings → Security: the app lock switch, fingerprint, timeout and PIN change. */
+/** Sync Settings → Security: the app lock switch, biometrics, timeout and PIN change. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SecuritySection(lock: AppLock) {
     val context = LocalContext.current
     val tick by lock.settings.collectAsState()
     val enabled = remember(tick) { lock.enabled }
-    val biometricHw = remember { biometricAvailable(context) }
+    val (lifecycle, started) = rememberBiometricLifecycle()
+    val status = remember(started, tick) { biometricStatus(context) }
     var dialog by remember { mutableStateOf<PinDialog?>(null) }
+    var requestBiometric by remember { mutableStateOf(false) }
+    var biometricMessage by remember { mutableStateOf<String?>(null) }
+    val locked by lock.locked.collectAsState()
+
+    LaunchedEffect(started, locked, requestBiometric) {
+        if (!started || locked) {
+            requestBiometric = false
+        } else if (requestBiometric) {
+            when (val result = authenticateBiometric(context, "Enable biometric unlock for OTA Business")) {
+                BiometricResult.Verified -> if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    lock.enabled && !lock.locked.value
+                ) {
+                    lock.biometric = true
+                }
+                BiometricResult.Cancelled -> Unit
+                is BiometricResult.Unavailable -> biometricMessage = result.message
+            }
+            requestBiometric = false
+        }
+    }
 
     FormSection(title = "Security", icon = Icons.Default.Lock) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -300,10 +335,31 @@ fun SecuritySection(lock: AppLock) {
                 Switch(checked = enabled, onCheckedChange = { dialog = if (it) PinDialog.New else PinDialog.TurnOff })
             }
             if (enabled) {
-                if (biometricHw) {
+                if (status != BiometricStatus.Unsupported || lock.biometric) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Unlock with fingerprint", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Switch(checked = remember(tick) { lock.biometric }, onCheckedChange = { lock.biometric = it })
+                        Column(Modifier.weight(1f)) {
+                            Text("Unlock with biometrics", style = MaterialTheme.typography.bodyLarge)
+                            Text(biometricMessage ?: status.explanation, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = lock.biometric,
+                            enabled = !requestBiometric && (lock.biometric || status == BiometricStatus.Ready),
+                            onCheckedChange = {
+                                biometricMessage = null
+                                if (it) requestBiometric = true else lock.biometric = false
+                            }
+                        )
+                    }
+                    if (status == BiometricStatus.NotEnrolled) {
+                        TextButton(onClick = {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_BIOMETRIC_ENROLL)
+                                    .putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, BIOMETRIC_STRONG))
+                            } catch (_: ActivityNotFoundException) {
+                                biometricMessage = "Open Android security settings to enroll biometrics."
+                            }
+                        }) { Text("Set up biometrics in Android") }
                     }
                 }
                 Text("Lock after the app is away for", style = MaterialTheme.typography.bodyMedium)
@@ -322,19 +378,31 @@ fun SecuritySection(lock: AppLock) {
         }
     }
 
-    dialog?.let { kind -> PinSetupDialog(lock, kind, onDismiss = { dialog = null }) }
+    dialog?.let { kind ->
+        PinSetupDialog(lock, kind, offerBiometric = status == BiometricStatus.Ready, onDismiss = { dialog = null }) {
+            dialog = null
+            if (it) requestBiometric = true
+        }
+    }
 }
 
 enum class PinDialog { New, Change, TurnOff }
 
 @Composable
-private fun PinSetupDialog(lock: AppLock, kind: PinDialog, onDismiss: () -> Unit) {
+private fun PinSetupDialog(
+    lock: AppLock,
+    kind: PinDialog,
+    offerBiometric: Boolean,
+    onDismiss: () -> Unit,
+    onSaved: (enableBiometric: Boolean) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var enableBiometric by remember { mutableStateOf(false) }
     val needsCurrent = kind != PinDialog.New
     val needsNew = kind != PinDialog.TurnOff
 
@@ -357,6 +425,12 @@ private fun PinSetupDialog(lock: AppLock, kind: PinDialog, onDismiss: () -> Unit
                     pinField(pin, "New PIN (4–8 digits)") { pin = it }
                     pinField(confirm, "Repeat new PIN") { confirm = it }
                 }
+                if (kind == PinDialog.New && offerBiometric) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = enableBiometric, onCheckedChange = { enableBiometric = it }, enabled = !busy)
+                        Text("Also enable biometric unlock")
+                    }
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
@@ -370,7 +444,7 @@ private fun PinSetupDialog(lock: AppLock, kind: PinDialog, onDismiss: () -> Unit
                     when (ok) {
                         AppLock.Result.Ok -> {
                             withContext(Dispatchers.Default) { if (needsNew) lock.setPin(pin) else lock.disable() }
-                            onDismiss()
+                            onSaved(enableBiometric && offerBiometric)
                         }
                         is AppLock.Result.Wrong -> error = "Current PIN is wrong."
                         is AppLock.Result.Wait -> error = "Too many wrong PINs. Try again in ${(ok.millis + 999) / 1000} s."

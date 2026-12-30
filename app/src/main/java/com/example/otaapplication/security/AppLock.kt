@@ -1,6 +1,7 @@
 package com.example.otaapplication.security
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,11 +13,13 @@ import javax.crypto.spec.PBEKeySpec
 
 /**
  * Optional app lock: a 4–8 digit PIN (only a salted PBKDF2 hash is stored) plus, if the phone
- * has one, fingerprint unlock. The app locks on a cold start and when it comes back after being
+ * has one, biometric unlock. The app locks on a cold start and when it comes back after being
  * away longer than [timeoutMs]. Sync keeps running while locked; only the screen is covered.
  */
-class AppLock private constructor(private val context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+class AppLock internal constructor(
+    private val context: Context,
+    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+) {
 
     private val _locked = MutableStateFlow(enabled)
     val locked: StateFlow<Boolean> = _locked
@@ -90,6 +93,10 @@ class AppLock private constructor(private val context: Context) {
     }
 
     fun unlock() { _locked.value = false }
+
+    fun unlockWithBiometric() {
+        if (enabled && biometric) _locked.value = false
+    }
 
     /** Call from Activity.onStop (not for configuration changes). */
     fun onBackground() { backgroundAt = SystemClock.elapsedRealtime() }
