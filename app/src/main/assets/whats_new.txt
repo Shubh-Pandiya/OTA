@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.34
+- The Home cat is a fluffier ginger tabby, with bright eyes, white paws, and softer movements when it walks, blinks, and pounces.
+
 2.0.33
 - Payments added later to an older bill now reach every phone with the bill's full history, so it never looks unpaid by mistake.
 - Deleting or editing an older record on this phone now reaches every device.
