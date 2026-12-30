@@ -150,8 +150,8 @@ class AppContext internal constructor(
             }
         }
         scope.launch {
-            // A finished sync round may have pulled rows from the phones.
-            engine.status.distinctUntilChangedBy { it.lastSyncAt to it.running }.drop(1).collect {
+            // Both a sync round and a health check can restore local rows.
+            engine.status.distinctUntilChangedBy { Triple(it.lastSyncAt, it.running, it.health?.at) }.drop(1).collect {
                 if (!it.running) {
                     _revision.update { r -> r + 1 }
                     _staff.value = engine.cachedStaff()
