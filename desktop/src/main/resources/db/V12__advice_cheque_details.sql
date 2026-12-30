@@ -1,1 +1,1 @@
-alter table payment_advices add column cheque_details jsonb;
+alter table payment_advices add column if not exists cheque_details jsonb;
