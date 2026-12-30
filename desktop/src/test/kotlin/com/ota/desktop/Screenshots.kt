@@ -246,6 +246,17 @@ fun main(args: Array<String>) {
     shot("21-accounts-supplier-ledger", acc(AccTab.LEDGERS, raymond.id))
     shot("21b-accounts-bank-ledger", acc(AccTab.LEDGERS, books.accountBySystemKey("bank")!!.id))
     shot("21c-accounts-ledger-picker", acc(AccTab.LEDGERS))
+    // GST % on the demo bills typed without items (mostly 5%, some 12%, a few unrecorded) for the GST summary.
+    app.db.tx { c ->
+        c.createStatement().use {
+            it.execute("update bills set gst_percent = case when right(bill_no, 1) in ('0', '5') then 12 when right(bill_no, 1) = '7' then null else 5 end where jsonb_array_length(items) = 0")
+        }
+    }
+    shot("22z-report-gst-summary-expanded", height = 1500) {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background).padding(28.dp)) {
+            com.ota.desktop.ui.GstSummaryPanel({}, {}, com.ota.desktop.accounts.GstPeriod.of(com.ota.desktop.accounts.GstPeriod.Kind.MONTH, LocalDate.of(2026, 10, 1)), setOf(0, 2))
+        }
+    }
     ReportKind.entries.forEachIndexed { i, k ->
         shot("22${'a' + i}-report-${k.name.lowercase().replace('_', '-')}", acc(AccTab.REPORTS, report = k), height = 1150)
     }
@@ -266,6 +277,9 @@ fun main(args: Array<String>) {
     File(out, "exports").mkdirs()
     val reports = ReportKind.entries.map { k -> if (k.asOf) app.accountReports.report(k, null, LocalDate.now()) else app.accountReports.report(k, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31)) }
     AccountsExport.xlsx(File(out, "exports/OTA accounts.xlsx"), reports)
+    app.accountReports.gstSummary(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)).let {
+        AccountsExport.pdf(File(out, "exports/GST summary October 2026.pdf"), listOf(it.table(), it.billsTable()))
+    }
     reports.forEach { AccountsExport.pdf(File(out, "exports/${it.title.replace(Regex("[^A-Za-z0-9 &]"), "").trim()}.pdf"), it) }
     AccountsExport.pdf(File(out, "exports/Ledger Raymond Ltd.pdf"), app.accountReports.ledger(raymond.id, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31)))
     app.accountsExporter.export(

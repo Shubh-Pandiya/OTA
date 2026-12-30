@@ -4,6 +4,8 @@ import com.example.otaapplication.OrderFormData
 import com.example.otaapplication.OrderItem
 import com.example.otaapplication.OrderNumber
 import com.example.otaapplication.data.BillDetails
+import com.example.otaapplication.data.BillDiscount
+import com.example.otaapplication.data.PaymentStatus
 import com.ota.desktop.accounts.AccGroup
 import com.ota.desktop.accounts.Account
 import com.ota.desktop.accounts.AccountReports
@@ -11,17 +13,19 @@ import com.ota.desktop.accounts.AccountsError
 import com.ota.desktop.accounts.AccountsExport
 import com.ota.desktop.accounts.AccountsExporter
 import com.ota.desktop.accounts.AccountsStore
+import com.ota.desktop.accounts.ColKind
 import com.ota.desktop.accounts.ExportFormat
 import com.ota.desktop.accounts.ExportLayout
 import com.ota.desktop.accounts.ExportRequest
 import com.ota.desktop.accounts.ExportSheet
-import com.ota.desktop.accounts.ReportFilter
-import com.ota.desktop.accounts.Side
-import com.ota.desktop.accounts.ColKind
-import com.ota.desktop.accounts.PartyKind
+import com.ota.desktop.accounts.GstPeriod
+import com.ota.desktop.accounts.GstSummary
 import com.ota.desktop.accounts.Paise
+import com.ota.desktop.accounts.PartyKind
+import com.ota.desktop.accounts.ReportFilter
 import com.ota.desktop.accounts.ReportKind
 import com.ota.desktop.accounts.RowStyle
+import com.ota.desktop.accounts.Side
 import com.ota.desktop.accounts.VType
 import com.ota.desktop.accounts.VoucherDraft
 import com.ota.desktop.accounts.VoucherLine
@@ -32,11 +36,6 @@ import com.ota.desktop.db.Migrations
 import com.ota.desktop.db.exec
 import com.ota.desktop.db.one
 import com.ota.desktop.db.query
-import com.example.otaapplication.data.PaymentStatus
-import org.dhatim.fastexcel.reader.CellType
-import org.dhatim.fastexcel.reader.ReadableWorkbook
-import org.apache.pdfbox.Loader
-import org.apache.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.time.LocalDate
 import java.util.zip.ZipFile
@@ -49,6 +48,10 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.text.PDFTextStripper
+import org.dhatim.fastexcel.reader.CellType
+import org.dhatim.fastexcel.reader.ReadableWorkbook
 
 class AccountsTest {
     private val day = LocalDate.of(2026, 11, 10)
@@ -339,6 +342,54 @@ class AccountsTest {
         assertTrue("(₹)" in text, text)
         assertTrue("1,50,000.00" in text && "3,000.00" in text, text)
         assertTrue("COMMISSION BY SUPPLIER" in text.uppercase(), text)
+    }
+
+    @Test
+    fun gstSummaryGroupsBillsBySupplierAndRate() {
+        val nov = LocalDate.of(2026, 11, 1)
+        fun gstBill(no: String, amount: Double?, gst: Double?, supplier: String, date: LocalDate = nov.plusDays(4), items: List<OrderItem> = emptyList(), discounts: List<BillDiscount> = emptyList()) =
+            orders.saveBill(null, no, BillDetails(billDate = date, amount = amount, buyer = "Ram Traders", supplier = supplier, gstPercent = gst, items = items, discounts = discounts), emptyList())
+        gstBill("SM-1", 10_500.0, 5.0, "Shiv Mills")
+        gstBill("SM-2", 21_000.0, 5.0, "Shiv Mills\nSurat", nov.plusDays(20))
+        // Items 100 × 120 = 12,000 less a 1,000 discount = 11,000 taxable; 12% GST = 1,320.
+        gstBill("SM-3", 12_320.0, 12.0, "Shiv Mills", items = listOf(OrderItem("1", "Suiting", "100", "120", "M")), discounts = listOf(BillDiscount(amount = 1_000.0)))
+        gstBill("GF-1", 5_000.0, null, "Ganga Fabrics")
+        gstBill("GF-2", 9_999.0, 5.0, "Ganga Fabrics", LocalDate.of(2026, 10, 31))
+        val period = GstPeriod.of(GstPeriod.Kind.MONTH, nov)
+        assertEquals(LocalDate.of(2026, 11, 30), period.end)
+
+        val s = reports.gstSummary(period.start, period.end)
+        assertEquals(listOf("Ganga Fabrics" to null, "Shiv Mills" to 5.0, "Shiv Mills" to 12.0), s.groups.map { it.supplier to it.rate })
+        val five = s.groups[1]
+        assertEquals(listOf("SM-1", "SM-2"), five.bills.map { it.billNo })
+        assertEquals(listOf(3_000_000L, 150_000L, 3_150_000L), listOf(five.taxable, five.gst, five.total))
+        assertEquals(listOf(1_100_000L, 132_000L, 1_232_000L), s.groups[2].let { listOf(it.taxable, it.gst, it.total) })
+        assertEquals(listOf(null, null, 500_000L), s.groups[0].bills.single().let { listOf(it.taxable, it.gst, it.total) })
+
+        val t = s.table()
+        assertEquals(listOf("All suppliers", "", 4, 41_000.0, 2_820.0, 48_820.0), t.rows.last().cells)
+        assertEquals(listOf("Total at 5%", "5%", 2, 30_000.0, 1_500.0, 31_500.0), t.rows.first { it.cells[0] == "Total at 5%" }.cells)
+        assertTrue("1 bill without a GST %" in t.subtitle, t.subtitle)
+        assertTrue(t.columns.filter { it.kind == ColKind.MONEY }.all { it.title.endsWith("(₹)") })
+        assertEquals(5, s.billsTable().rows.size)
+
+        assertEquals("Q3 FY 2026-27 (Oct–Dec 2026)", period.withKind(GstPeriod.Kind.QUARTER).label)
+        assertEquals("FY 2026-27", period.withKind(GstPeriod.Kind.FY).label)
+        assertEquals(LocalDate.of(2026, 10, 1), period.previous().start)
+        assertEquals(LocalDate.of(2026, 10, 1), GstPeriod.default(LocalDate.of(2026, 11, 30)).start)
+        val quarter = reports.gstSummary(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 12, 31))
+        assertEquals(5, quarter.bills)
+
+        val exporter = AccountsExporter(reports, books)
+        val req = ExportRequest(setOf(ExportSheet.GST_SUMMARY), period.start, period.end, format = ExportFormat.PDF)
+        assertEquals(listOf(GstSummary.TITLE, "${GstSummary.TITLE} — bills"), exporter.tables(req).map { it.second.title })
+        val out = File("build/accounts-samples").apply { mkdirs() }
+        val pdf = exporter.export(req, File(out, "gst-summary.pdf")).single()
+        assertTrue(pdf.length() < 45_000, "GST PDF is ${pdf.length()} bytes")
+        val text = Loader.loadPDF(pdf).use { PDFTextStripper().getText(it) }
+        assertTrue("GST SUMMARY BY SUPPLIER" in text.uppercase() && "48,820.00" in text && "(₹)" in text, text)
+        val csv = exporter.export(req.copy(format = ExportFormat.CSV), File(out, "gst-summary.csv")).single().readText()
+        assertTrue("Shiv Mills,12%,1,11000.00,1320.00,12320.00" in csv, csv)
     }
 
     @Test

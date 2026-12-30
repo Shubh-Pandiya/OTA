@@ -25,6 +25,7 @@ enum class ExportSheet(val label: String, val report: ReportKind? = null) {
     AGEING("Ageing", ReportKind.AGEING),
     TRADE_OUTSTANDING("Trade outstanding", ReportKind.TRADE_OUTSTANDING),
     CASH_BOOK("Cash / bank book", ReportKind.CASH_BOOK),
+    GST_SUMMARY("GST summary", ReportKind.GST_SUMMARY),
     BUYERS("Buyers"),
     SUPPLIERS("Suppliers"),
     CHART("Chart of accounts"),
@@ -87,6 +88,7 @@ class AccountsExporter(private val reports: AccountReports, private val store: A
                 ExportSheet.SUPPLIERS -> listOf(reports.partyList(PartyKind.SUPPLIER, f))
                 ExportSheet.CHART -> listOf(reports.chart(asOf, f))
                 ExportSheet.AUDIT -> listOf(reports.auditLog(req.from, req.to, f))
+                ExportSheet.GST_SUMMARY -> reports.gstSummary(req.from, req.to, f).let { listOf(it.table(), it.billsTable()) }
                 else -> {
                     val kind = sheet.report!!
                     listOf(if (kind.asOf) reports.report(kind, null, asOf, req.cashAccountId, f) else reports.report(kind, req.from, req.to, req.cashAccountId, f))

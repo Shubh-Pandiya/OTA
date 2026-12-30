@@ -114,7 +114,8 @@ enum class ReportKind(val label: String, val asOf: Boolean) {
     COMMISSION("Commission by supplier & month", false),
     AGEING("Party balances ageing (books)", true),
     TRADE_OUTSTANDING("Trade outstanding (bills)", true),
-    CASH_BOOK("Cash / bank book", false)
+    CASH_BOOK("Cash / bank book", false),
+    GST_SUMMARY("GST summary (bills)", false)
 }
 
 /** Every accounts report, as [ReportTable]s built from the local books (and bills for trade reports). */
@@ -288,7 +289,12 @@ class AccountReports(private val db: Db, private val store: AccountsStore, priva
         ReportKind.CASH_BOOK -> ledger(
             cashAccountId ?: store.accountBySystemKey("cash")?.id ?: store.accounts().first { it.cashBank }.id, from, to, cashBook = true, f = f
         )
+        ReportKind.GST_SUMMARY -> gstSummary(from, to, f).table()
     }
+
+    /** GST by supplier and rate from the bills dated [from]..[to] (memorandum, outside the books). */
+    fun gstSummary(from: LocalDate?, to: LocalDate?, f: ReportFilter = ReportFilter()): GstSummary =
+        GstSummary.of(gstBills(payments.bills(BillFilter(from = from, to = to)), store, f), from, to)
 
     fun dayBook(from: LocalDate?, to: LocalDate?, f: ReportFilter = ReportFilter()): ReportTable = db.read { c ->
         val accounts = store.accounts().associateBy { it.id }

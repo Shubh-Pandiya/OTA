@@ -724,6 +724,16 @@ private fun pct(v: Double): String = (if (v % 1.0 == 0.0) "%.0f" else "%.2f").fo
 
 @Composable
 private fun ReportsTab(kind: ReportKind, onKind: (ReportKind) -> Unit, onLink: (RLink) -> Unit) {
+    if (kind == ReportKind.GST_SUMMARY) GstSummaryPanel({ ReportKindChips(kind, onKind) }, onLink)
+    else BooksReport(kind, onKind, onLink)
+}
+
+@Composable
+private fun ReportKindChips(kind: ReportKind, onKind: (ReportKind) -> Unit) =
+    ChipRow { ReportKind.entries.forEach { k -> Chip(k.label, kind == k) { onKind(k) } } }
+
+@Composable
+private fun BooksReport(kind: ReportKind, onKind: (ReportKind) -> Unit, onLink: (RLink) -> Unit) {
     val app = LocalApp.current
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
@@ -735,7 +745,7 @@ private fun ReportsTab(kind: ReportKind, onKind: (ReportKind) -> Unit, onLink: (
     val table by rememberLoad<ReportTable?>(null, kind, from, to, cashId) { runCatching { app.accountReports.report(kind, from, to, cashId) }.getOrNull() }
     Panel(Modifier.fillMaxSize(), padding = PaddingValues(0.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ChipRow { ReportKind.entries.forEach { k -> Chip(k.label, kind == k) { onKind(k) } } }
+            ReportKindChips(kind, onKind)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f)) {
                     if (kind.asOf) DateField(asOf, { asOf = it }, "As of", Modifier.width(160.dp)) else PeriodBar(period)
