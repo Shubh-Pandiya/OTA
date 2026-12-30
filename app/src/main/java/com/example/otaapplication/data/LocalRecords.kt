@@ -70,8 +70,9 @@ class LocalRecords(
                 )
             }
             "order_bills" -> rows(OrderTable.LINKS, "order_id, bill_id") { c -> LinkValue(c.getString(4), c.getString(5)) }
-            "payment_advices" -> rows(OrderTable.ADVICES, "advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks") { c ->
-                AdviceValue(c.getString(4), c.stringOrNull(5), c.getString(6), c.getString(7), c.getString(8), c.getString(9), c.doubleOrNull(10), c.stringOrNull(11), c.getString(12))
+            "payment_advices" -> rows(OrderTable.ADVICES, "advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, cheque_details") { c ->
+                AdviceValue(c.getString(4), c.stringOrNull(5), c.getString(6), c.getString(7), c.getString(8), c.getString(9), c.doubleOrNull(10), c.stringOrNull(11), c.getString(12),
+                    ChequeDetails.fromStorage(c.stringOrNull(13)))
             }
             "advice_lines" -> rows(OrderTable.ADVICE_LINES, "advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note") { c ->
                 AdviceLineValue(
@@ -145,7 +146,7 @@ class LocalRecords(
                         payDate = value.payDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now(),
                         buyer = value.buyer, supplier = value.supplier, mode = PaymentMode.parse(value.mode), reference = value.reference,
                         balanceAmount = value.balanceAmount, balanceSide = BalanceSide.parse(value.balanceSide), remarks = value.remarks,
-                        lines = lines.map { it.billId to it.amounts }
+                        lines = lines.map { it.billId to it.amounts }, chequeDetails = value.chequeDetails
                     ),
                     AdviceNumber.PENDING
                 )

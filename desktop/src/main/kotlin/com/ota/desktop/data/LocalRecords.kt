@@ -88,7 +88,7 @@ class LocalRecords(private val db: Db, private val orders: OrderStore, private v
                         payDate = value.payDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now(),
                         buyer = value.buyer, supplier = value.supplier, mode = PaymentMode.parse(value.mode), reference = value.reference,
                         balanceAmount = value.balanceAmount, balanceSide = BalanceSide.parse(value.balanceSide), remarks = value.remarks,
-                        lines = lines.map { it.billId to it.amounts }
+                        lines = lines.map { it.billId to it.amounts }, chequeDetails = value.chequeDetails
                     )
                 )
                 "your version is saved as a new payment advice and gets its number on the next sync."

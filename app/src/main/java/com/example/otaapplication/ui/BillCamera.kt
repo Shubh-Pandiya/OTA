@@ -53,7 +53,7 @@ internal fun rememberCameraPermission(onGranted: () -> Unit): () -> Unit {
 }
 
 @Composable
-internal fun BillCamera(onDismiss: () -> Unit, onCaptured: (File) -> Unit) {
+internal fun BillCamera(onDismiss: () -> Unit, title: String = "Bill camera", onCaptured: (File) -> Unit) {
     val context = LocalContext.current
     val owner = checkNotNull(LocalView.current.findViewTreeLifecycleOwner())
     val previewView = remember(context) { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
@@ -133,7 +133,7 @@ internal fun BillCamera(onDismiss: () -> Unit, onCaptured: (File) -> Unit) {
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column {
-                Text(if (night) "Bill camera · Night mode" else "Bill camera", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                Text(if (night) "$title · Night mode" else title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                 if (boost) Text("Low-light preview enabled", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (failure != null) Text(failure.orEmpty(), Modifier.padding(16.dp))
@@ -158,10 +158,10 @@ internal fun BillCamera(onDismiss: () -> Unit, onCaptured: (File) -> Unit) {
                                 }
                                 override fun onError(error: ImageCaptureException) {
                                     output.delete()
-                                    Log.e("BillCamera", "Could not capture the bill photo", error)
+                                    Log.e("BillCamera", "Could not capture the photo", error)
                                     if (active) {
                                         takingPhoto = false
-                                        Toast.makeText(context, "Could not capture the bill. Try again.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Could not capture the photo. Try again.", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }

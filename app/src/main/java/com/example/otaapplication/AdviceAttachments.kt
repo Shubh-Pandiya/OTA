@@ -3,8 +3,7 @@ package com.example.otaapplication
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.example.otaapplication.ui.BillCamera
 import com.example.otaapplication.ui.rememberLocalPhotoPicker
 import com.example.otaapplication.ui.rememberCameraPermission
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +50,9 @@ import java.io.File
 internal fun AdviceAttachments(
     images: SnapshotStateList<String>,
     fileFor: (String) -> File,
-    editable: Boolean
+    editable: Boolean,
+    onImportingChange: (Boolean) -> Unit = {},
+    onImported: suspend (Uri) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -59,33 +61,37 @@ internal fun AdviceAttachments(
     var viewing by remember { mutableStateOf<String?>(null) }
     var toRemove by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
-    fun import(uri: Uri?) {
+    fun import(uri: Uri?, temporary: File? = null) {
         if (uri == null) return
         importing = true
+        onImportingChange(true)
         scope.launch {
-            val id = AdviceImageFiles.newId()
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { AdviceImageImport.compress(context, uri)?.let { store.writeFile(store.staging(id), it) } != null }.getOrDefault(false)
+            try {
+                val id = AdviceImageFiles.newId()
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { AdviceImageImport.compress(context, uri)?.let { store.writeFile(store.staging(id), it) } != null }.getOrDefault(false)
+                }
+                if (ok) {
+                    images += id
+                    onImported(uri)
+                } else {
+                    Toast.makeText(context, "Could not read that picture", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                temporary?.delete()
+                importing = false
+                onImportingChange(false)
             }
-            importing = false
-            if (ok) images += id else Toast.makeText(context, "Could not read that picture", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val gallery = rememberLocalPhotoPicker(::import)
-    var cameraFile by remember { mutableStateOf<File?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val file = cameraFile
-        cameraFile = null
-        if (taken && file != null) import(Uri.fromFile(file)) else file?.delete()
-    }
-    val takePhoto = rememberCameraPermission {
-        val (file, uri) = AdviceImageImport.cameraTarget(context)
-        cameraFile = file
-        runCatching { camera.launch(uri) }.onFailure {
-            cameraFile = null
-            file.delete()
-            Toast.makeText(context, "No camera app found", Toast.LENGTH_SHORT).show()
+    val gallery = rememberLocalPhotoPicker { import(it) }
+    var cameraVisible by rememberSaveable { mutableStateOf(false) }
+    val takePhoto = rememberCameraPermission { cameraVisible = true }
+    if (editable && cameraVisible) {
+        BillCamera(onDismiss = { cameraVisible = false }, title = "Payment proof camera") { file ->
+            cameraVisible = false
+            import(Uri.fromFile(file), file)
         }
     }
 

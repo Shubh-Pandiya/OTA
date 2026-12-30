@@ -6,9 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
-import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
-import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -73,14 +71,6 @@ object AdviceImageImport {
         } finally {
             opaque.recycle()
         }
-    }
-
-    /** A fresh file + content uri for the camera app to write its photo into. */
-    fun cameraTarget(context: Context): Pair<File, Uri> {
-        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
-        return file to FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     }
 
     /** A thumbnail-sized decode for previews (never the full image). */

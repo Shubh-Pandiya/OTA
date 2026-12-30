@@ -2,6 +2,7 @@ package com.ota.desktop.pdf
 
 import com.example.otaapplication.AdviceNumber
 import com.example.otaapplication.data.PaymentAdvice
+import com.example.otaapplication.data.PaymentMode
 import com.ota.desktop.AppPaths
 import com.ota.desktop.Money
 import com.ota.desktop.pdf.PdfKit.Companion.letterhead
@@ -63,7 +64,10 @@ object AdvicePdf {
         }
         pdf.text(modeText, LEFT + 88f, 214f + shift, 10f)
 
-        val tableTop = 226f + shift
+        val cheque = advice.chequeDetails.displayFields().takeIf { advice.mode == PaymentMode.CHEQUE && it.isNotEmpty() }
+            ?.let { fields -> pdf.block(fields.joinToString("\n") { (label, value) -> "$label: $value" }, RIGHT - LEFT, 9f) }
+        cheque?.draw(LEFT, 221f + shift)
+        val tableTop = 226f + shift + (cheque?.height ?: 0f)
         var y = tableTop
         fun header() {
             pdf.fillRect(LEFT, y, RIGHT, y + 22f, PdfKit.ORANGE)

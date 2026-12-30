@@ -73,6 +73,7 @@ import com.example.otaapplication.data.AdviceDraft
 import com.example.otaapplication.data.AdviceSummary
 import com.example.otaapplication.data.AdviceTotals
 import com.example.otaapplication.data.BalanceSide
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PairBill
 import com.example.otaapplication.data.PartyMatch
@@ -219,6 +220,9 @@ private fun AdviceDetail(id: String, onEdit: () -> Unit, onDeleted: () -> Unit) 
                 LabelValue("Payment", modeText(a), Modifier.weight(1f))
                 LabelValue("Dr/Cr balance", a.balanceAmount?.let { "${moneyFull(it)} ${a.balanceSide?.label.orEmpty()}" }.orEmpty(), Modifier.weight(1f))
             }
+            if (a.mode == PaymentMode.CHEQUE) a.chequeDetails.displayFields().forEach { (label, value) ->
+                LabelValue(label, value)
+            }
             if (a.remarks.isNotBlank()) LabelValue("Remarks", a.remarks)
             Spacer(Modifier.height(12.dp))
             Text("Bills", style = MaterialTheme.typography.titleSmall)
@@ -319,6 +323,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
     var supplier by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(PaymentMode.CHEQUE) }
     var reference by remember { mutableStateOf("") }
+    var cheque by remember { mutableStateOf(ChequeDetails()) }
     var balanceText by remember { mutableStateOf("") }
     var balanceSide by remember { mutableStateOf(BalanceSide.DR) }
     var remarks by remember { mutableStateOf("") }
@@ -345,6 +350,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         if (a == null) { onDone(null); return@LaunchedEffect }
         adviceNo = a.adviceNo; payDate = a.payDate.dmy(); buyer = a.buyer; supplier = a.supplier
         mode = a.mode; reference = a.reference; balanceText = PaymentMath.plain(a.balanceAmount); balanceSide = a.balanceSide ?: BalanceSide.DR
+        cheque = a.chequeDetails
         remarks = a.remarks
         val byId = pairs.associateBy { it.bill.id }
         a.lines.forEach { line ->
@@ -400,6 +406,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         if (lines.any { !it.valid } || !amountValid(balanceText)) add("Fix the amounts marked in red.")
         if (lines.any { it.valid && it.amounts().settled <= 0.0 }) add("Each bill needs a paid amount or an adjustment.")
         if (mode != PaymentMode.CASH && reference.isBlank()) add("Enter the ${mode.referenceLabel.lowercase()}.")
+        if (mode == PaymentMode.CHEQUE) cheque.problem()?.let(::add)
     }
     val canSave = ready && problems.isEmpty() && !busy
 
@@ -411,7 +418,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         val draft = AdviceDraft(
             id = editingId, payDate = day!!, buyer = buyer.trim(), supplier = supplier.trim(), mode = mode, reference = reference.trim(),
             balanceAmount = PaymentMath.parse(balanceText), balanceSide = balanceSide, remarks = remarks.trim(),
-            lines = lines.map { it.billId to it.amounts() }
+            lines = lines.map { it.billId to it.amounts() }, chequeDetails = cheque
         )
         busy = true
         scope.launch {
@@ -502,6 +509,20 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
                             }
                         }
                         Field(reference, { reference = it }, mode.referenceLabel, Modifier.widthIn(min = 200.dp).weight(1f))
+                    }
+                    if (mode == PaymentMode.CHEQUE) {
+                        Spacer(Modifier.height(10.dp))
+                        ChipRow(spacing = 12.dp) {
+                            ChequeDetails.Field.entries.forEach { field ->
+                                Field(cheque[field], { cheque = cheque.with(field, it) },
+                                    if (field == ChequeDetails.Field.DATE) "${field.label} (YYYY-MM-DD)" else field.label,
+                                    Modifier.width(230.dp))
+                            }
+                        }
+                        if (lines.isNotEmpty() && cheque.amountDiffers(totals.paid)) {
+                            Text("Cheque amount differs from the advice paid total (${moneyFull(totals.paid)}).",
+                                color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))

@@ -8,11 +8,13 @@ import com.example.otaapplication.data.AdviceLineValue
 import com.example.otaapplication.data.AdviceValue
 import com.example.otaapplication.data.BillDiscount
 import com.example.otaapplication.data.BillValue
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.DeleteCascade
 import com.example.otaapplication.data.Deletion
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.LinkValue
 import com.example.otaapplication.data.PaymentMath
+import com.example.otaapplication.data.PaymentMode
 import com.example.otaapplication.data.PendingRow
 import com.example.otaapplication.data.RemoteRow
 import com.example.otaapplication.data.SyncTime
@@ -139,7 +141,7 @@ class OrderTable<T>(
         /** See supabase/migrations/20261109000000_payment_advice.sql. */
         val ADVICES = OrderTable<AdviceValue>(
             name = "payment_advices",
-            columns = "id,advice_no,pay_date,buyer,supplier,mode,reference,balance,balance_side,remarks,deleted,updated_at,client_updated_at,rev",
+            columns = "id,advice_no,pay_date,buyer,supplier,mode,reference,balance,balance_side,remarks,cheque_details,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 val v = row.value
                 // A deleted advice keeps only its number and date in the cloud.
@@ -155,6 +157,7 @@ class OrderTable<T>(
                     .put("balance", v.balanceAmount?.takeIf { keep } ?: JSONObject.NULL)
                     .put("balance_side", v.balanceSide?.takeIf { keep && v.balanceAmount != null } ?: JSONObject.NULL)
                     .put("remarks", if (keep) v.remarks else "")
+                    .put("cheque_details", v.chequeDetails.toJson()?.takeIf { keep && v.mode == PaymentMode.CHEQUE.name } ?: JSONObject.NULL)
                     .put("deleted", row.deleted)
                     .put("client_updated_at", row.updatedAt)
             },
@@ -168,7 +171,8 @@ class OrderTable<T>(
                     reference = json.text("reference"),
                     balanceAmount = json.number("balance"),
                     balanceSide = json.text("balance_side").ifBlank { null },
-                    remarks = json.text("remarks")
+                    remarks = json.text("remarks"),
+                    chequeDetails = ChequeDetails.fromJson(json.optJSONObject("cheque_details").takeIf { json.text("mode") == PaymentMode.CHEQUE.name })
                 ))
             }
         )

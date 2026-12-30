@@ -13,6 +13,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.otaapplication.data.AdviceImageFiles
 import com.example.otaapplication.data.PaymentAdvice
+import com.example.otaapplication.data.PaymentMode
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -135,7 +136,13 @@ object AdvicePdf {
         canvas.drawText(modeText, LEFT + 88f, 214f + shift, paint)
 
         // ---- Bills table
-        val tableTop = 226f + shift
+        val cheque = advice.chequeDetails.displayFields().takeIf { advice.mode == PaymentMode.CHEQUE && it.isNotEmpty() }
+            ?.let { fields ->
+                layout(fields.joinToString("\n") { (label, value) -> "$label: $value" }, (RIGHT - LEFT).toInt(),
+                    TextPaint(partyPaint).apply { textSize = 9f })
+            }
+        cheque?.let { drawLayout(canvas, it, LEFT, 221f + shift) }
+        val tableTop = 226f + shift + (cheque?.height ?: 0)
         var y = tableTop
         fun header() {
             paint.style = Paint.Style.FILL; paint.color = orange

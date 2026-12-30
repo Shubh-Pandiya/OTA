@@ -35,6 +35,8 @@ class PaymentRepository(
     fun save(draft: AdviceDraft, newNumber: String? = null): PaymentAdvice {
         require(draft.lines.isNotEmpty()) { "Add at least one bill" }
         require(draft.lines.map { it.first }.toSet().size == draft.lines.size) { "A bill can appear only once on an advice" }
+        val cheque = draft.chequeDetails.takeIf { draft.mode == PaymentMode.CHEQUE }
+        cheque?.problem()?.let { throw IllegalArgumentException(it) }
         val db = helper.writableDatabase
         val now = clock()
         val id: String
@@ -60,6 +62,7 @@ class PaymentRepository(
                 put("remarks", draft.remarks.trim())
                 put("search_text", searchText(adviceNo, draft))
                 put("images", newImages.joinToString(","))
+                put("cheque_details", cheque?.toJson()?.toString())
                 put("updated_at", now); put("is_deleted", 0); put("sync_pending", 1)
             }
             if (existingNo != null) {
@@ -144,7 +147,7 @@ class PaymentRepository(
             buildList { while (c.moveToNext()) add(AdviceLine(c.getString(BillSql.COUNT), c.toBill(), c.lineAmounts(BillSql.COUNT + 1))) }
         }
         return db.rawQuery(
-            "SELECT advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, images FROM payment_advices WHERE id = ? AND is_deleted = 0",
+            "SELECT advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, images, cheque_details FROM payment_advices WHERE id = ? AND is_deleted = 0",
             arrayOf(adviceId)
         ).use { c ->
             if (!c.moveToFirst()) return null
@@ -160,7 +163,8 @@ class PaymentRepository(
                 balanceSide = BalanceSide.parse(c.stringOrNull(7)),
                 remarks = c.getString(8),
                 lines = lines,
-                images = splitImages(c.getString(9))
+                images = splitImages(c.getString(9)),
+                chequeDetails = ChequeDetails.fromStorage(c.stringOrNull(10))
             )
         }
     }
@@ -439,7 +443,7 @@ class PaymentRepository(
     fun pendingAdvices(limit: Int): List<PendingRow<AdviceValue>> =
         helper.readableDatabase.rawQuery(
             """
-            SELECT id, advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, is_deleted, updated_at, cloud_rev
+            SELECT id, advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, is_deleted, updated_at, cloud_rev, cheque_details
             FROM payment_advices WHERE sync_pending = 1 AND advice_no <> '' ORDER BY updated_at, id LIMIT $limit
             """.trimIndent(),
             null
@@ -450,7 +454,8 @@ class PaymentRepository(
                     AdviceValue(
                         adviceNo = c.getString(1), payDate = c.stringOrNull(2), buyer = c.getString(3), supplier = c.getString(4),
                         mode = c.getString(5), reference = c.getString(6), balanceAmount = c.doubleOrNull(7),
-                        balanceSide = c.stringOrNull(8), remarks = c.getString(9)
+                        balanceSide = c.stringOrNull(8), remarks = c.getString(9),
+                        chequeDetails = ChequeDetails.fromStorage(c.stringOrNull(13))
                     ),
                     c.getInt(10) != 0,
                     c.getLong(11),
@@ -502,6 +507,7 @@ class PaymentRepository(
                     put("buyer", v.buyer); put("supplier", v.supplier); put("mode", PaymentMode.parse(v.mode).name)
                     put("reference", v.reference); put("balance_amount", v.balanceAmount)
                     put("balance_side", BalanceSide.parse(v.balanceSide)?.name); put("remarks", v.remarks)
+                    put("cheque_details", v.chequeDetails.toJson()?.toString())
                     put("search_text", SearchText.normalize(listOf(AdviceNumber.searchTerms(v.adviceNo), v.buyer, v.supplier, PaymentMode.parse(v.mode).label, v.reference, v.remarks).joinToString(" ")))
                 }
                 if (db.update(ADVICES, values, "id = ?", arrayOf(row.id)) == 0) {

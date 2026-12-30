@@ -11,6 +11,10 @@ import com.example.otaapplication.cloud.SessionStore
 import com.example.otaapplication.cloud.SupabaseAuth
 import com.example.otaapplication.cloud.SupabaseConfig
 import com.example.otaapplication.data.BillDetails
+import com.example.otaapplication.data.AdviceDraft
+import com.example.otaapplication.data.ChequeDetails
+import com.example.otaapplication.data.LineAmounts
+import com.example.otaapplication.data.PaymentMode
 import com.ota.desktop.data.CatalogStore
 import com.ota.desktop.data.Numbers
 import com.ota.desktop.data.OrderStore
@@ -158,6 +162,29 @@ class SyncEngineTest {
         assertEquals(100.0, line.getDouble("claim"))
         assertEquals("2 than defective", line.getString("claim_note"))
         assertEquals(com.example.otaapplication.data.PaymentStatus.PAID, orders.bill(bill.id)!!.status)
+    }
+
+    @Test
+    fun chequeDetailsPullAndClearWithoutSendingImages() = runBlocking {
+        val bill = orders.saveBill(null, "CHECK-1",
+            BillDetails(amount = 120.5, buyer = "Fixture Buyer", supplier = "Fixture Supplier"), emptyList())
+        val draft = AdviceDraft(payDate = day, buyer = "Fixture Buyer", supplier = "Fixture Supplier",
+            mode = PaymentMode.CHEQUE, reference = "000123", balanceAmount = null, balanceSide = null, remarks = "",
+            lines = listOf(bill.id to LineAmounts(paid = 120.5)))
+        val advice = payments.save(draft, "26270001")
+        assertNull(engine.sync().error)
+        val details = ChequeDetails().with(ChequeDetails.Field.BANK, "Fixture Bank").with(ChequeDetails.Field.AMOUNT, "120.50")
+        val remote = JSONObject(cloud.table("payment_advices")[advice.id]!!.toString())
+            .put("cheque_details", details.toJson()).put("client_updated_at", System.currentTimeMillis() + 60_000)
+        cloud.put("payment_advices", remote)
+        assertNull(engine.sync().error)
+        assertEquals(details, payments.advice(advice.id)?.chequeDetails)
+        payments.save(draft.copy(id = advice.id, mode = PaymentMode.ONLINE, reference = "TEST012345", chequeDetails = details))
+        assertNull(engine.sync().error)
+        val updated = cloud.table("payment_advices")[advice.id]!!
+        assertTrue(updated.has("cheque_details") && updated.isNull("cheque_details"))
+        assertTrue(!updated.has("images"))
+        assertNull(payments.advice(advice.id)?.chequeDetails?.toJson())
     }
 
     @Test

@@ -19,6 +19,68 @@ enum class PaymentMode(val label: String, val referenceLabel: String) {
     }
 }
 
+data class ChequeDetails(private val values: Map<Field, String> = emptyMap()) {
+    enum class Field(val key: String, val label: String) {
+        DATE("date", "Cheque date"),
+        BANK("bank", "Bank"),
+        BRANCH("branch", "Branch"),
+        IFSC("ifsc", "IFSC"),
+        AMOUNT("amount", "Cheque amount (₹)"),
+        DRAWER("drawer", "Drawer / account name")
+    }
+
+    operator fun get(field: Field): String = values[field].orEmpty()
+    fun with(field: Field, value: String): ChequeDetails = ChequeDetails(values + (field to value))
+
+    fun toJson(): JSONObject? {
+        val json = JSONObject()
+        Field.entries.forEach { field ->
+            val text = this[field].trim()
+            if (text.isNotEmpty()) {
+                json.put(field.key, if (field == Field.AMOUNT) decimal(text)?.setScale(2)?.toPlainString() ?: text else text)
+            }
+        }
+        return json.takeIf { it.length() != 0 }
+    }
+
+    fun problem(): String? {
+        val date = this[Field.DATE].trim()
+        if (date.isNotEmpty() && !validDate(date)) return "Enter the cheque date as YYYY-MM-DD."
+        val amount = this[Field.AMOUNT].trim()
+        if (amount.isNotEmpty() && decimal(amount) == null) return "Enter a positive cheque amount with up to two decimals."
+        val json = toJson() ?: return null
+        // PostgreSQL puts one space after each colon and comma when serializing jsonb.
+        if (json.toString().encodeToByteArray().size + 2 * json.length() - 1 > 512) return "Shorten the cheque details before saving."
+        return null
+    }
+
+    fun amountDiffers(paid: Double): Boolean =
+        decimal(this[Field.AMOUNT].trim())?.let { it.compareTo(BigDecimal.valueOf(PaymentMath.round2(paid))) != 0 } ?: false
+
+    fun displayFields(): List<Pair<String, String>> = Field.entries.mapNotNull { field ->
+        this[field].trim().takeIf { it.isNotEmpty() }?.let {
+            field.label to if (field == Field.AMOUNT) (decimal(it)?.setScale(2)?.toPlainString() ?: it) else it
+        }
+    }
+
+    companion object {
+        private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
+        private val amount = Regex("""\d{1,12}(?:\.\d{1,2})?""")
+
+        fun validDate(text: String): Boolean = isoDate.matches(text) &&
+            runCatching { LocalDate.parse(text).year > 0 }.getOrDefault(false)
+
+        private fun decimal(text: String): BigDecimal? =
+            text.takeIf(amount::matches)?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+
+        fun fromJson(json: JSONObject?): ChequeDetails = ChequeDetails(
+            Field.entries.mapNotNull { field -> (json?.opt(field.key) as? String)?.let { field to it } }.toMap()
+        )
+
+        fun fromStorage(text: String?): ChequeDetails = fromJson(text?.let(::JSONObject))
+    }
+}
+
 /** Dr: the buyer still owes the supplier. Cr: the buyer has paid more than the bills due. */
 enum class BalanceSide(val label: String) {
     DR("Dr"), CR("Cr");
@@ -66,7 +128,8 @@ data class PaymentAdvice(
     val remarks: String,
     val lines: List<AdviceLine>,
     /** Ids of the attached cheque / transaction images, in page order. */
-    val images: List<String> = emptyList()
+    val images: List<String> = emptyList(),
+    val chequeDetails: ChequeDetails = ChequeDetails()
 ) {
     val totals: AdviceTotals get() = AdviceTotals.of(lines.map { it.amounts })
 }
@@ -118,7 +181,8 @@ data class AdviceDraft(
     /** Bill id to amounts, in display order. */
     val lines: List<Pair<String, LineAmounts>>,
     /** Image ids in page order; the files must already be in the image store. */
-    val images: List<String> = emptyList()
+    val images: List<String> = emptyList(),
+    val chequeDetails: ChequeDetails = ChequeDetails()
 )
 
 /** A bill that can go on an advice for a buyer/supplier pair. */
@@ -154,7 +218,8 @@ data class AdviceValue(
     val reference: String,
     val balanceAmount: Double?,
     val balanceSide: String?,
-    val remarks: String
+    val remarks: String,
+    val chequeDetails: ChequeDetails = ChequeDetails()
 )
 
 data class AdviceLineValue(val adviceId: String, val billId: String, val amounts: LineAmounts)

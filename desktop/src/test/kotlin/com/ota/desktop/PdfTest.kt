@@ -6,6 +6,7 @@ import com.example.otaapplication.data.AdviceLine
 import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BuyerStatement
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PaymentAdvice
 import com.example.otaapplication.data.PaymentMode
@@ -73,13 +74,16 @@ class PdfTest {
             lines = listOf(
                 AdviceLine("l1", Bill("b1", "INV-2041", LocalDate.of(2026, 10, 2), 125000.0, lrNo = "LR 7781"), LineAmounts(100000.0, 2.0, 2500.0, 1000.0, null)),
                 AdviceLine("l2", Bill("b2", "INV-2077", LocalDate.of(2026, 10, 20), 48000.0), LineAmounts(40000.0, null, null, null, 500.0))
-            )
+            ),
+            chequeDetails = ChequeDetails().with(ChequeDetails.Field.BANK, "Fixture Bank")
+                .with(ChequeDetails.Field.DATE, "2026-11-08").with(ChequeDetails.Field.AMOUNT, "140000")
         )
         val file = AdvicePdf.write(advice, File(out, "advice-sample.pdf"))
         val (text, pages) = render(file)
         assertEquals(1, pages)
         assertTrue(file.length() < 200_000, "advice PDF is ${file.length()} bytes")
-        listOf("PAYMENT ADVICE", "Advice No: PA-26270001", "(₹)", "INV-2041", "LR: LR 7781", "(2%)", "1,00,000.00", "₹ 12,500.00 Dr", "Cheque number: 004512")
+        listOf("PAYMENT ADVICE", "Advice No: PA-26270001", "(₹)", "INV-2041", "LR: LR 7781", "(2%)", "1,00,000.00", "₹ 12,500.00 Dr",
+            "Cheque number: 004512", "Bank: Fixture Bank", "Cheque date: 2026-11-08", "Cheque amount (₹): 140000.00")
             .forEach { assertTrue(it in text, "missing '$it'") }
         assertEquals("PA-26270001.pdf", AdvicePdf.fileFor(advice).name)
         assertEquals("PA420261108001.pdf", AdvicePdf.fileFor(advice.copy(adviceNo = "PA420261108001")).name)

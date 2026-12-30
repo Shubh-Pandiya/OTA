@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -50,11 +51,13 @@ import com.example.otaapplication.ui.SplitListDetail
 import com.example.otaapplication.ui.UnselectedDetail
 import com.example.otaapplication.data.AdviceDraft
 import com.example.otaapplication.data.AdviceImageFiles
+import com.example.otaapplication.data.AdviceProofParser
 import com.example.otaapplication.data.AdviceSummary
 import com.example.otaapplication.data.AdviceTotals
 import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.BillListItem
 import com.example.otaapplication.data.BillQuery
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.DuplicateCheck
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PairBill
@@ -498,6 +501,9 @@ internal fun AdviceDetailPage(
                         DetailRow("Paid by (buyer)", a.buyer)
                         DetailRow("Paid to (supplier)", a.supplier)
                         DetailRow(a.mode.referenceLabel.substringBefore(" ("), if (a.mode == PaymentMode.CASH && a.reference.isBlank()) "Cash" else a.reference)
+                        if (a.mode == PaymentMode.CHEQUE) a.chequeDetails.displayFields().forEach { (label, value) ->
+                            DetailRow(label, value)
+                        }
                     }
                 }
                 FormSection(
@@ -636,6 +642,10 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
     var supplier by remember { mutableStateOf(page.presetSupplier) }
     var mode by remember { mutableStateOf(PaymentMode.CHEQUE) }
     var reference by remember { mutableStateOf("") }
+    var cheque by remember { mutableStateOf(ChequeDetails()) }
+    var proofScan by remember { mutableStateOf<AdviceProofParser.Scan?>(null) }
+    var proofMessage by remember { mutableStateOf<String?>(null) }
+    var importingProof by remember { mutableStateOf(false) }
     var balanceText by remember { mutableStateOf("") }
     var balanceSide by remember { mutableStateOf(BalanceSide.DR) }
     var remarks by remember { mutableStateOf("") }
@@ -658,6 +668,7 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
         if (a == null) { onCancel(); return@LaunchedEffect }
         adviceNo = a.adviceNo; payDay = a.payDate.toEpochDay(); buyer = a.buyer; supplier = a.supplier
         mode = a.mode; reference = a.reference; balanceText = PaymentMath.plain(a.balanceAmount); balanceSide = a.balanceSide ?: BalanceSide.DR
+        cheque = a.chequeDetails
         remarks = a.remarks
         images.addAll(a.images)
         val byId = pairs.associateBy { it.bill.id }
@@ -718,8 +729,38 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
         if (lines.any { !it.valid } || !amountValid(balanceText)) add("Fix the amounts marked in red.")
         if (lines.any { it.valid && it.amounts().settled <= 0.0 }) add("Each bill needs a paid amount or an adjustment.")
         if (referenceNeeded) add("Enter the ${mode.referenceLabel.lowercase()}.")
+        if (mode == PaymentMode.CHEQUE) cheque.problem()?.let(::add)
     }
-    val canSave = ready && problems.isEmpty() && payDay != null
+    val canSave = ready && problems.isEmpty() && payDay != null && !importingProof && proofScan == null
+
+    proofScan?.let { scan ->
+        AlertDialog(
+            onDismissRequest = { proofScan = null },
+            title = { Text("Review payment scan") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Detected: ${scan.modeLabel}")
+                    scan.reference?.let { DetailRow(scan.mode.referenceLabel, it.reviewText()) }
+                    scan.fields.forEach { (field, reading) -> DetailRow(field.label, reading.reviewText()) }
+                    Text("Using this scan replaces the payment mode and any suggested fields. Check them against the picture before saving.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val scannedRef = scan.reference?.text
+                    if (mode != scan.mode || scannedRef != null && scannedRef != reference.trim()) cheque = ChequeDetails()
+                    if (mode != scan.mode || scannedRef != null) reference = scannedRef.orEmpty()
+                    if (scan.mode == PaymentMode.CHEQUE) {
+                        scan.fields.forEach { (field, reading) -> cheque = cheque.with(field, reading.text) }
+                    }
+                    mode = scan.mode
+                    proofScan = null
+                    proofMessage = "Scan filled in. Check the payment details before saving."
+                }) { Text("Use scan") }
+            },
+            dismissButton = { TextButton(onClick = { proofScan = null }) { Text("Keep current details") } }
+        )
+    }
 
     lineToRemove?.let { line ->
         ConfirmDeleteDialog(
@@ -768,7 +809,7 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
             balanceSide = balanceSide,
             remarks = remarks,
             lines = lines.map { it.billId to it.amounts() },
-            images = images.toList()
+            images = images.toList(), chequeDetails = cheque
         )
         busy = true
         val check = editingId == null && duplicates == null
@@ -881,6 +922,21 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
                 },
                 singleLine = true
             )
+            if (mode == PaymentMode.CHEQUE) {
+                ChequeDetails.Field.entries.forEach { field ->
+                    FormTextField(
+                        value = cheque[field],
+                        onValueChange = { cheque = cheque.with(field, it) },
+                        label = if (field == ChequeDetails.Field.DATE) "${field.label} (YYYY-MM-DD)" else field.label,
+                        icon = Icons.Default.Edit,
+                        singleLine = true
+                    )
+                }
+                if (lines.isNotEmpty() && cheque.amountDiffers(totals.paid)) {
+                    Text("Cheque amount differs from the advice paid total (${PaymentMath.plain(totals.paid)}).",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
 
         FormSection(
@@ -993,8 +1049,21 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
             AdviceAttachments(
                 images = images,
                 fileFor = { id -> editingId?.let { imageStore.file(it, id) }?.takeIf { it.isFile } ?: imageStore.staging(id) },
-                editable = true
+                editable = !busy,
+                onImportingChange = { importingProof = it },
+                onImported = { uri ->
+                    proofMessage = "Reading payment proof on this phone…"
+                    when (val result = withContext(Dispatchers.IO) { BillScanner.read(context, uri) }) {
+                        is BillScanner.Outcome.Read -> {
+                            proofScan = AdviceProofParser.read(result.rows)
+                            proofMessage = if (proofScan == null) "Could not identify a payment mode. Enter the details manually." else null
+                        }
+                        BillScanner.Outcome.ModelUnavailable -> proofMessage = "Text recognition is unavailable. Enter the details manually."
+                        BillScanner.Outcome.Failed -> proofMessage = "Could not scan this picture. Enter the details manually."
+                    }
+                }
             )
+            proofMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
 
         FormSection(title = "Remarks", icon = Icons.Default.RateReview) {
@@ -1011,6 +1080,8 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
         Spacer(Modifier.height(24.dp))
     }
 }
+
+private fun AdviceProofParser.Reading.reviewText(): String = if (lowConfidence) "$text (low confidence)" else text
 
 /** How a bill's own names compare with the advice's buyer and supplier; null when they match exactly. */
 private class PartyNote(val text: String, val differs: Boolean)

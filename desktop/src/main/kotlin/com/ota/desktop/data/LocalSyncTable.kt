@@ -7,6 +7,7 @@ import com.example.otaapplication.cloud.OrderTable
 import com.example.otaapplication.data.AdviceLineValue
 import com.example.otaapplication.data.AdviceValue
 import com.example.otaapplication.data.BillValue
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.LinkValue
 import com.example.otaapplication.data.LocalSyncMeta
@@ -181,13 +182,15 @@ class LocalSyncTable<T>(
 
         val ADVICES = LocalSyncTable(
             OrderTable.ADVICES, "payment_advices",
-            listOf("advice_no", "pay_date", "buyer", "supplier", "mode", "reference", "balance", "balance_side", "remarks"),
-            { a -> listOf(a.adviceNo, date(a.payDate), a.buyer, a.supplier, a.mode.ifBlank { "CASH" }, a.reference, a.balanceAmount, a.balanceSide, a.remarks) },
-            "advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks",
+            listOf("advice_no", "pay_date", "buyer", "supplier", "mode", "reference", "balance", "balance_side", "remarks", "cheque_details"),
+            { a -> listOf(a.adviceNo, date(a.payDate), a.buyer, a.supplier, a.mode.ifBlank { "CASH" }, a.reference, a.balanceAmount, a.balanceSide, a.remarks,
+                a.chequeDetails.toJson()?.let { Json(it.toString()) }) },
+            "advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks, cheque_details",
             { rs ->
                 AdviceValue(
                     rs.str("advice_no"), rs.date("pay_date")?.toString(), rs.str("buyer"), rs.str("supplier"), rs.str("mode"),
-                    rs.str("reference"), rs.dbl("balance"), rs.strOrNull("balance_side"), rs.str("remarks")
+                    rs.str("reference"), rs.dbl("balance"), rs.strOrNull("balance_side"), rs.str("remarks"),
+                    ChequeDetails.fromStorage(rs.strOrNull("cheque_details"))
                 )
             },
             pushable = "advice_no <> ''"

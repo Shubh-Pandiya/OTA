@@ -7,6 +7,7 @@ import com.example.otaapplication.data.AdviceSummary
 import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillPayment
+import com.example.otaapplication.data.ChequeDetails
 import com.example.otaapplication.data.PairBill
 import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.PaymentAdvice
@@ -18,6 +19,7 @@ import com.example.otaapplication.data.SearchText
 import com.example.otaapplication.data.SyncIds
 import com.ota.desktop.data.BillSql.toBill
 import com.ota.desktop.db.Db
+import com.ota.desktop.db.Json
 import com.ota.desktop.db.date
 import com.ota.desktop.db.dbl
 import com.ota.desktop.db.id
@@ -63,6 +65,7 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
     fun save(draft: AdviceDraft, adviceNo: String = AdviceNumber.PENDING): PaymentAdvice {
         require(draft.lines.isNotEmpty()) { "Add at least one bill" }
         require(draft.lines.map { it.first }.toSet().size == draft.lines.size) { "A bill can appear only once on an advice" }
+        if (draft.mode == PaymentMode.CHEQUE) draft.chequeDetails.problem()?.let { throw IllegalArgumentException(it) }
         val existing = draft.id?.let { id -> db.read { c -> c.one("select advice_no from payment_advices where id = ?::uuid", id) { it.getString(1) } } }
         val id = if (existing != null) draft.id!! else UUID.randomUUID().toString()
         if (existing != null) {
@@ -82,19 +85,20 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
         val now = nextEditTime(prev)
         val balance = draft.balanceAmount?.let(PaymentMath::round2)
         val side = draft.balanceAmount?.let { draft.balanceSide?.name }
+        val cheque = draft.chequeDetails.takeIf { draft.mode == PaymentMode.CHEQUE }?.toJson()?.let { Json(it.toString()) }
         if (newNo == null) {
             c.update(
-                "update payment_advices set pay_date = ?, buyer = ?, supplier = ?, mode = ?, reference = ?, balance = ?, balance_side = ?, remarks = ?, " +
+                "update payment_advices set pay_date = ?, buyer = ?, supplier = ?, mode = ?, reference = ?, balance = ?, balance_side = ?, remarks = ?, cheque_details = ?, " +
                     "deleted = false, client_updated_at = ?, sync_pending = true where id = ?::uuid",
                 draft.payDate, SearchText.firstLine(draft.buyer), SearchText.firstLine(draft.supplier), draft.mode.name, draft.reference.trim(),
-                balance, side, draft.remarks.trim(), now, id
+                balance, side, draft.remarks.trim(), cheque, now, id
             )
         } else {
             c.update(
-                "insert into payment_advices (id, advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks, deleted, client_updated_at, sync_pending) " +
-                    "values (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, true)",
+                "insert into payment_advices (id, advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks, cheque_details, deleted, client_updated_at, sync_pending) " +
+                    "values (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, true)",
                 id, newNo, draft.payDate, SearchText.firstLine(draft.buyer), SearchText.firstLine(draft.supplier), draft.mode.name, draft.reference.trim(),
-                balance, side, draft.remarks.trim(), now
+                balance, side, draft.remarks.trim(), cheque, now
             )
         }
         val live = c.query("select bill_id from advice_lines where advice_id = ?::uuid and not deleted", id) { it.id("bill_id") }.toMutableSet()
@@ -142,7 +146,8 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
             PaymentAdvice(
                 id = adviceId, adviceNo = it.str("advice_no"), payDate = it.date("pay_date") ?: LocalDate.now(),
                 buyer = it.str("buyer"), supplier = it.str("supplier"), mode = PaymentMode.parse(it.str("mode")), reference = it.str("reference"),
-                balanceAmount = it.dbl("balance"), balanceSide = BalanceSide.parse(it.strOrNull("balance_side")), remarks = it.str("remarks"), lines = lines
+                balanceAmount = it.dbl("balance"), balanceSide = BalanceSide.parse(it.strOrNull("balance_side")), remarks = it.str("remarks"), lines = lines,
+                chequeDetails = ChequeDetails.fromStorage(it.strOrNull("cheque_details"))
             )
         }
     }

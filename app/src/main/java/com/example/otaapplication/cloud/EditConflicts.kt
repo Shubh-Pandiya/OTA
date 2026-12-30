@@ -348,7 +348,7 @@ object ConflictView {
             "Advice no" to AdviceNumber.display(value.adviceNo), "Date" to value.payDate.orEmpty(), "Buyer" to value.buyer,
             "Supplier" to value.supplier, "Mode" to value.mode, "Reference" to value.reference,
             "Balance (₹)" to money(value.balanceAmount), "Balance side" to value.balanceSide.orEmpty(), "Remarks" to value.remarks
-        )
+        ) + value.chequeDetails.displayFields()
         is AdviceLineValue -> value.amounts.let { a ->
             listOf(
                 "Paid (₹)" to money(a.paid), "CD %" to number(a.cdPercent), "CD (₹)" to money(a.cdAmount),

@@ -63,6 +63,11 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         addBillRemark(db)
         addBillNumberKey(db)
         addEditRevisions(db)
+        addChequeDetails(db)
+    }
+
+    private fun addChequeDetails(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE payment_advices ADD COLUMN cheque_details TEXT")
     }
 
     /** Orders index, bills and their links (as of v4; later versions add columns). */
@@ -285,6 +290,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         if (oldVersion < 11) addBillRemark(db)
         if (oldVersion < 12) addBillNumberKey(db)
         if (oldVersion < 13) addEditRevisions(db)
+        if (oldVersion < 14) addChequeDetails(db)
     }
 
     /**
@@ -345,7 +351,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
 
     companion object {
         const val DB_NAME = "ota_local.db"
-        const val VERSION = 13
+        const val VERSION = 14
         val BANK_COLUMN_NAMES = listOf(
             "bank_account_name", "bank_name", "bank_account_no", "bank_ifsc", "bank_branch", "bank_upi"
         )
