@@ -76,7 +76,7 @@ for older app versions but is always `false`.
 | `orders` | order_no, order_date (`dd-MM-yyyy` text, as printed), buyer, supplier (text as printed), items (`[[s.no, particulars, qty, rate, unit?], …]`, see *Item units* below), remarks, delivery_ready, transport_to, cash_payment, less_disc, side, created_by, archived_at |
 | `bills` | bill_no, bill_date (`date`), amount (`numeric(14,2)`), lr_no (LR / bilty no, `''` if none), cd_percent (`numeric(6,3)`), cd_amount (`numeric(14,2)`), items (`jsonb`, same arrays as order items, null = no lines), buyer, supplier (text, null = take them from the bill's orders), transport (transport company the goods came by, null = none; migration `20261115000000_bill_transport.sql`), gst_percent (`numeric(5,2)`, GST % included in the amount, null = entered before GST was recorded), discounts (`jsonb`, null = none; see *Bills*; migration `20261125000000_bill_discounts.sql`), archived_at |
 | `order_bills` | order_id, bill_id, archived_at. Many-to-many. **No foreign keys**, see below. |
-| `payment_advices` | advice_no, pay_date (`date`), buyer (paid by), supplier (paid to), mode (`CHEQUE`/`ONLINE`/`CASH`), reference (cheque no / txn id), balance (`numeric(14,2)`, Dr/Cr balance as entered), balance_side (`DR`/`CR`/null), remarks, created_by, archived_at |
+| `payment_advices` | advice_no, pay_date (`date`), buyer (paid by), supplier (paid to), mode (`CHEQUE`/`ONLINE`/`CASH`), reference (cheque no / txn id), cheque_details (nullable `jsonb`), balance (`numeric(14,2)`, Dr/Cr balance as entered), balance_side (`DR`/`CR`/null), remarks, created_by, archived_at |
 | `advice_lines` | advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim (`numeric(14,2)`, claim / defect deduction), claim_note (reason, `''` if none), archived_at. Advice ↔ bill is many-to-many. **No foreign keys.** |
 | `staff` | user_id, code (1–9, first digit of legacy order numbers and of legacy advice numbers), name, is_admin |
 | `order_counters` | fy (`'2627'`), last_serial. Written only by `ota_allocate_order_no`; clients never read or write it. |
@@ -84,6 +84,12 @@ for older app versions but is always `false`.
 | `ota_deletions` | tombstones: id, tbl, client_updated_at (delete time on the device), updated_at. Read-only for clients; written by `ota_delete_rows`. See *Deleting*. |
 | `scan_profiles` | **Not an `id` table.** supplier_id (`uuid`, primary key, references `suppliers` on delete cascade), profile (`jsonb` object, at most 4096 bytes, checked in the database), rev (`bigint`, set by a trigger: 1 on insert, +1 on every update), updated_at, updated_by. One row per supplier: the bill-scan learning (phone 2.0.14, migration `20261126000000_scan_profiles.sql`). Staff only; the test login uses `test_scan_profiles`. Phones insert, or update with `rev=eq.<rev they read>` (compare-and-set); on a clash they re-read, merge field by field (`ScanProfile.merge`: higher `g` wins, else the larger vote count per entry) and retry. "Reset learning" writes an empty profile with `g` + 1, which clears it on every device. No client deletes; retention never purges it. The desktop pulls it into its own `scan_profiles` table (pull only) and never writes it. |
 | `app_settings` | single row (`id = true`): storage_limit_mb (500), warn_percent (80), gst_percent (5); retention_days is pinned to 7 by a trigger (`20261124000000_fixed_retention.sql`) and no longer a setting |
+
+`20261230172136_advice_cheque_details.sql` adds the same optional field to live and test
+advice tables. `cheque_details` holds reviewed text only: `date` (ISO date), `bank`, `branch`,
+`ifsc`, `amount` (decimal text), and `drawer`. Omit unknown keys; store SQL null when there
+are no details. The object is limited to 512 bytes as serialized by PostgreSQL. The cheque
+number remains in `reference`; the photographed amount is distinct from the advice total.
 
 Bill and link ids are deterministic, so the same bill typed on two devices is one row. A bill is one
 supplier's bill number in one financial year, so two suppliers' bill "123" (even with the same date

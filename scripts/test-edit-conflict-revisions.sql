@@ -18,6 +18,7 @@ declare
   advice_base bigint;
   delete_rev bigint;
   legacy_rev bigint;
+  cheque constant jsonb := '{"date":"2026-12-30","bank":"Fixture Bank","branch":"Fixture Branch","ifsc":"TEST0000123","amount":"75.00","drawer":"Example Drawer"}';
 begin
   result := public.ota_apply_record_edit(jsonb_build_array(
     jsonb_build_object('table','orders','id',ord,'base_rev',0,'op','upsert','values','{"order_no":"fixture","buyer":"Base"}'::jsonb),
@@ -75,6 +76,25 @@ begin
   assert (result#>>'{applied,0,current,rev}')::bigint > delete_rev;
   assert not exists (select from public.ota_deletions where id = advice);
 
+  result := public.ota_apply_record_edit(jsonb_build_array(jsonb_build_object(
+    'table','payment_advices','id',advice,'base_rev',(result#>>'{applied,0,current,rev}')::bigint,'op','upsert',
+    'values',jsonb_build_object('mode','CHEQUE','reference','000123','cheque_details',cheque))));
+  assert result#>'{applied,0,current,cheque_details}' = cheque;
+  assert result#>>'{applied,0,current,reference}' = '000123';
+  update public.payment_advices set remarks = 'Legacy edit', client_updated_at = 9000000000000 where id = advice;
+  assert (select cheque_details = cheque and remarks = 'Legacy edit' from public.payment_advices where id = advice);
+  begin
+    update public.payment_advices set cheque_details = jsonb_build_object('bank', repeat('x', 513)),
+      client_updated_at = 9000000000001 where id = advice;
+    raise exception 'Oversized cheque details were accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.payment_advices set cheque_details = '{"bank":{"raw":"OCR"}}', client_updated_at = 9000000000001 where id = advice;
+    raise exception 'Nested cheque details were accepted';
+  exception when check_violation then null;
+  end;
+
   -- The old REST upsert neither reads nor supplies rev; its timestamp ordering is unchanged.
   insert into public.orders (id, order_no, buyer, client_updated_at)
     values (ord, 'fixture', 'Legacy winner', 9000000000000)
@@ -107,9 +127,20 @@ begin
     'table','orders','id',ord,'base_rev',0,'op','upsert','values','{"order_no":"T26270001","buyer":"Test only"}'::jsonb)));
   assert result#>>'{applied,0,current,buyer}' = 'Test only';
   assert (select order_no from public.test_orders where id = ord) = 'T26270001';
+  assert not exists (select from public.payment_advices where id = advice);
+  result := public.ota_apply_record_edit(jsonb_build_array(jsonb_build_object(
+    'table','payment_advices','id',advice,'base_rev',0,'op','upsert',
+    'values',jsonb_build_object('advice_no','T26270001','mode','CHEQUE','cheque_details',cheque))));
+  assert (select cheque_details = cheque from public.test_payment_advices where id = advice);
+  result := public.ota_apply_record_edit(jsonb_build_array(jsonb_build_object(
+    'table','payment_advices','id',advice,'base_rev',(result#>>'{applied,0,current,rev}')::bigint,'op','delete')));
+  assert not exists (select from public.test_payment_advices where id = advice);
+  assert result#>>'{applied,0,deletion,id}' = advice::text;
   perform set_config('request.jwt.claims',
     '{"sub":"00000000-0000-0000-0000-000000000001","email":"staff@example.test"}', true);
   assert (select buyer from public.orders where id = ord) = 'Legacy winner';
+  assert (select cheque_details = cheque from public.payment_advices where id = advice);
+  assert not exists (select from public.test_payment_advices);
 end;
 $$;
 
@@ -122,12 +153,12 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    perform 1 from public.orders;
+    perform cheque_details from public.payment_advices;
     raise exception 'Anonymous caller can read production';
   exception when insufficient_privilege then null;
   end;
   begin
-    perform 1 from public.test_orders;
+    perform cheque_details from public.test_payment_advices;
     raise exception 'Anonymous caller can read test data';
   exception when insufficient_privilege then null;
   end;
