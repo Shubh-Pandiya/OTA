@@ -1,5 +1,7 @@
 package com.ota.desktop.ui
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -388,8 +390,11 @@ fun BillEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (bill != null) "Edit bill ${bill.billNo}" else attachTo?.let { "Attach bill to ${OrderNumber.display(it.orderNo)}" } ?: "Add bill") },
         containerColor = Color.White,
+        // The platform default width squeezed the form to a few characters per field on small windows.
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(24.dp),
         text = {
-            Column(Modifier.width(820.dp).heightIn(max = maxBodyHeight).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.widthIn(max = 820.dp).heightIn(max = maxBodyHeight).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field(
                         number, { number = it }, "Bill / invoice number", Modifier.weight(1f), enabled = bill == null,

@@ -133,7 +133,10 @@ fun main(args: Array<String>) {
             title = "OTA Business",
             icon = remember { LogoPainter() }
         ) {
-            window.minimumSize = java.awt.Dimension(1100, 700)
+            LaunchedEffect(Unit) {
+                val usable = runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
+                window.minimumSize = minimumWindowSize(usable?.width, usable?.height)
+            }
             OtaTheme {
                 val current = app
                 val waiting = busy
@@ -176,6 +179,15 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+/**
+ * 1100 x 700, but never more than the screen's usable area (in scaled pixels): a 1366 x 768 laptop at
+ * 125% scaling has about 1093 x 614 above the taskbar, and a larger minimum pushes the bottom off screen.
+ */
+internal fun minimumWindowSize(usableWidth: Int?, usableHeight: Int?): java.awt.Dimension = java.awt.Dimension(
+    minOf(1100, usableWidth?.takeIf { it > 0 } ?: 1100),
+    minOf(700, usableHeight?.takeIf { it > 0 } ?: 700)
+)
 
 /** Longest a closing window waits for its last backup; "Close now" skips it sooner. */
 private const val EXIT_BACKUP_MAX_MS = 90_000L

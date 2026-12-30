@@ -121,14 +121,46 @@ fun <T> rememberLoad(initial: T, vararg keys: Any?, block: suspend () -> T): Sta
 
 @Composable
 fun PageHeader(title: String, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Column {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+        },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+    ) { (titleM, actionsM), constraints ->
+        val gap = 12.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val actions = actionsM.measure(loose)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val beside = headerFitsBeside(width, actions.width, gap, PAGE_TITLE_MIN.roundToPx())
+        val titleWidth = if (beside) width - (if (actions.width > 0) actions.width + gap else 0) else width
+        val title = titleM.measure(loose.copy(maxWidth = titleWidth.coerceAtMost(loose.maxWidth)))
+        val total = if (constraints.hasBoundedWidth) constraints.maxWidth else title.width + gap + actions.width
+        if (beside) {
+            val h = maxOf(title.height, actions.height)
+            layout(total, h) {
+                title.place(0, (h - title.height) / 2)
+                actions.place(total - actions.width, (h - actions.height) / 2)
+            }
+        } else {
+            // A narrow window: the buttons go under the title instead of squeezing it to a letter per line.
+            layout(total, title.height + gap + actions.height) {
+                title.place(0, 0)
+                actions.place((total - actions.width).coerceAtLeast(0), title.height + gap)
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
+
+/** The narrowest a page title gets before its buttons move under it. */
+val PAGE_TITLE_MIN = 260.dp
+
+/** Whether a page's title (at least [titleMin] wide) and its [actions]-wide buttons fit side by side in [width]. */
+fun headerFitsBeside(width: Int, actions: Int, gap: Int, titleMin: Int): Boolean =
+    actions == 0 || width.toLong() - actions - gap >= titleMin
 
 @Composable
 fun Panel(

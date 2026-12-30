@@ -107,11 +107,11 @@ fun main(args: Array<String>) {
     // OTA_SHOT_DENSITY=2 renders like a Retina Mac; OTA_SHOTS=02-insights,… renders only those.
     val density = System.getenv("OTA_SHOT_DENSITY")?.toFloatOrNull() ?: 1.25f
     val only = System.getenv("OTA_SHOTS")?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
-    fun shot(name: String, nav: Navigator? = null, height: Int = 1000, ctx: AppContext = app,
+    fun shot(name: String, nav: Navigator? = null, height: Int = 1000, ctx: AppContext = app, width: Int = 1600,
         initialSearch: String = "", content: (@Composable () -> Unit)? = null) {
         if (only.isNotEmpty() && name !in only) return
         val scale = density / 1.25f
-        val scene = ImageComposeScene((1600 * scale).toInt(), (height * scale).toInt(), Density(density)) {
+        val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(density)) {
             OtaTheme {
                 CompositionLocalProvider(LocalApp provides ctx) {
                     if (content != null) content() else AppShell(ctx, nav!!, initialSearch)
@@ -130,6 +130,19 @@ fun main(args: Array<String>) {
     fun at(section: Section, target: Target? = null) = Navigator().apply { go(section, target) }
 
     shot("01-sign-in") { SignInScreen(app) }
+    // A 1366x768 laptop at 125% scaling, maximized under the Windows taskbar: about 1093x560 for the window's content.
+    shot("50-small-window-home", at(Section.HOME), width = 1093, height = 560)
+    shot("50b-small-window-sign-in", width = 1093, height = 560) { SignInScreen(app) }
+    shot("50c-small-window-bills", at(Section.BILLS, Target.Bill(bill.id)), width = 1093, height = 560)
+    shot("50d-small-window-advice-editor", at(Section.ADVICES, Target.NewAdvice(bill.id)), width = 1093, height = 560)
+    shot("50e-small-window-accounts", at(Section.ACCOUNTS, Target.Accounts(AccTab.VOUCHERS)), width = 1093, height = 560)
+    shot("50f-small-window-sync", at(Section.SYNC), width = 1093, height = 560)
+    shot("50g-small-window-insights", at(Section.DASHBOARD), width = 1093, height = 560)
+    shot("50h-small-window-order-editor", at(Section.ORDERS, Target.NewOrder), width = 1093, height = 560)
+    shot("50i-small-window-ledgers", at(Section.ACCOUNTS, Target.Accounts(AccTab.LEDGERS)), width = 1093, height = 560)
+    shot("50j-small-window-reports", at(Section.ACCOUNTS, Target.Accounts(AccTab.REPORTS, report = ReportKind.entries.first())), width = 1093, height = 560)
+    shot("50k-small-window-catalog", at(Section.CATALOG), width = 1093, height = 560)
+    shot("50l-small-window-bill-editor", width = 1093, height = 560) { com.ota.desktop.ui.AppShell(app, at(Section.BILLS)); com.ota.desktop.ui.BillEditorDialog(null, {}) {} }
     shot("00-home", at(Section.HOME))
     shot("02-insights", at(Section.DASHBOARD))
     shot("02b-insights-full", at(Section.DASHBOARD), height = 3000)

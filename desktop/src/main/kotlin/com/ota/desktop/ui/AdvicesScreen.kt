@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -329,7 +330,9 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         if (editingId == null) {
             presetBillId?.let { billId ->
                 withContext(Dispatchers.IO) { app.payments.bills(BillFilter()).firstOrNull { it.bill.id == billId } }?.let {
-                    buyer = SearchText.firstLine(it.buyer); supplier = SearchText.firstLine(it.supplier)
+                    // Only fills what is still blank: names typed while the bill loaded stay.
+                    if (buyer.isBlank()) buyer = SearchText.firstLine(it.buyer)
+                    if (supplier.isBlank()) supplier = SearchText.firstLine(it.supplier)
                 }
             }
             return@LaunchedEffect
@@ -463,18 +466,19 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
             Column(Modifier.weight(1.5f).fillMaxHeight().verticalScroll(rememberScrollState())) {
                 Panel(Modifier.fillMaxWidth(), title = "Payment") {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        DateField(payDate, { payDate = it }, "Payment date", Modifier.width(160.dp))
                         PartyField(PartyType.BUYER, buyer, { buyer = it }, "Paid by (buyer)", Modifier.weight(1f))
                         PartyField(PartyType.SUPPLIER, supplier, { supplier = it }, "Paid to (supplier)", Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SingleChoiceSegmentedButtonRow(Modifier.width(300.dp)) {
+                    // Wraps on a narrow window so the party names and the reference keep a usable width.
+                    ChipRow(spacing = 12.dp) {
+                        DateField(payDate, { payDate = it }, "Payment date", Modifier.width(160.dp))
+                        SingleChoiceSegmentedButtonRow(Modifier.width(300.dp).align(Alignment.CenterVertically)) {
                             PaymentMode.entries.forEachIndexed { i, m ->
                                 SegmentedButton(mode == m, { mode = m }, SegmentedButtonDefaults.itemShape(i, PaymentMode.entries.size)) { Text(m.label) }
                             }
                         }
-                        Field(reference, { reference = it }, mode.referenceLabel, Modifier.weight(1f))
+                        Field(reference, { reference = it }, mode.referenceLabel, Modifier.widthIn(min = 200.dp).weight(1f))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -514,10 +518,13 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
                                 IconButton(onClick = { searchingAll = false; allQuery = "" }) { Icon(Icons.Default.Close, "Close bill search") }
                             }
                             Spacer(Modifier.height(6.dp))
-                            val tokens = SearchText.tokens(allQuery)
-                            val shown = allUnpaid?.filter { p ->
-                                lines.none { it.billId == p.bill.id } &&
-                                    SearchText.normalize("${p.bill.billNo} ${p.bill.lrNo} ${p.bill.transport} ${p.buyer} ${p.supplier}").let { text -> tokens.all { it in text } }
+                            val onAdvice = lines.map { it.billId }.toSet()
+                            val shown = remember(allUnpaid, allQuery, onAdvice) {
+                                val tokens = SearchText.tokens(allQuery)
+                                allUnpaid?.filter { p ->
+                                    p.bill.id !in onAdvice &&
+                                        SearchText.normalize("${p.bill.billNo} ${p.bill.lrNo} ${p.bill.transport} ${p.buyer} ${p.supplier}").let { text -> tokens.all { it in text } }
+                                }
                             }
                             when {
                                 shown == null -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())

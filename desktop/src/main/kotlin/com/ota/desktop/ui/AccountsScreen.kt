@@ -204,7 +204,9 @@ fun AccountsScreen() {
 @Composable
 private fun TabBar(selected: AccTab, onSelect: (AccTab) -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).border(1.dp, Brand.Line, RoundedCornerShape(10.dp)).padding(4.dp),
+        // Scrolls sideways on a narrow window instead of breaking a tab name letter by letter.
+        Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).border(1.dp, Brand.Line, RoundedCornerShape(10.dp))
+            .horizontalScroll(rememberScrollState()).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         AccTab.entries.forEach { t ->
@@ -215,7 +217,9 @@ private fun TabBar(selected: AccTab, onSelect: (AccTab) -> Unit) {
                 Modifier.clip(RoundedCornerShape(7.dp)).background(bg).clickable { onSelect(t) }.padding(horizontal = 14.dp, vertical = 7.dp),
                 color = if (on) Brand.SaffronDark else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                style = MaterialTheme.typography.labelLarge
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

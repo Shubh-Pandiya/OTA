@@ -13,6 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -261,8 +266,18 @@ private fun Sidebar(app: AppContext, nav: Navigator) {
         // Accounts (the agency's own books) is for the admins, and the test account's test books.
         val accountsAllowed by app.accountsAllowed.collectAsState()
         LaunchedEffect(accountsAllowed) { if (!accountsAllowed && nav.section == Section.ACCOUNTS) nav.go(Section.HOME) }
-        Section.entries.filter { accountsAllowed || it != Section.ACCOUNTS }.forEach { s -> NavItem(s, nav.section == s) { nav.go(s) } }
-        Spacer(Modifier.weight(1f))
+        // Scrolls on short windows (small laptops, high display scaling) so sync status and Sign out stay visible.
+        val navScroll = rememberScrollState()
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().verticalScroll(navScroll)) {
+                Section.entries.filter { accountsAllowed || it != Section.ACCOUNTS }.forEach { s -> NavItem(s, nav.section == s) { nav.go(s) } }
+            }
+            VerticalScrollbar(
+                rememberScrollbarAdapter(navScroll),
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp),
+                style = LocalScrollbarStyle.current.copy(unhoverColor = Color.White.copy(alpha = 0.18f), hoverColor = Color.White.copy(alpha = 0.4f))
+            )
+        }
 
         // Sync status
         Column(

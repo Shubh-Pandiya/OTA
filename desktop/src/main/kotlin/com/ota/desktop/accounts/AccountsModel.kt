@@ -28,7 +28,9 @@ enum class PartyKind(val label: String) { BUYER("Buyer"), SUPPLIER("Supplier") }
 object Paise {
     fun of(rupees: Double): Long = BigDecimal.valueOf(rupees).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
     fun of(value: BigDecimal?): Long = value?.setScale(2, RoundingMode.HALF_UP)?.movePointRight(2)?.longValueExact() ?: 0L
-    fun parse(text: String): Long? = text.trim().replace(",", "").takeIf { it.isNotEmpty() }?.toBigDecimalOrNull()?.let(::of)
+    /** Typed rupees as paise; null when it isn't a number or is too large to hold (e.g. "1e20"). */
+    fun parse(text: String): Long? = text.trim().replace(",", "").takeIf { it.isNotEmpty() }?.toBigDecimalOrNull()
+        ?.let { runCatching { of(it) }.getOrNull() }
     fun rupees(paise: Long): Double = BigDecimal.valueOf(paise, 2).toDouble()
     fun decimal(paise: Long): BigDecimal = BigDecimal.valueOf(paise, 2)
     fun format(paise: Long): String = Money.format(rupees(paise))
