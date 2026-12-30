@@ -183,7 +183,7 @@ private fun rearX(a: CatAnchors) = a.back.x - 15f
 
 private fun neckPoint(a: CatAnchors, t: Float, sag: Float): Offset {
     val deg = a.neckFrom + (a.neckTo - a.neckFrom) * t
-    return a.head.at(9.4f + sag * sin(PI_F * t), deg)
+    return a.head.at(10.6f + sag * sin(PI_F * t), deg)
 }
 
 // ---- Worn ----
@@ -234,8 +234,8 @@ private fun DrawScope.santaHat(c: Offset) {
         close()
     }
     fill(cone, Color(0xFFD32F2F), Color(0x22000000), 0.4f)
-    box(Color.White, c.x - 9f, c.y - 12f, 18.5f, 4.4f, 2.2f)
-    drawRoundRect(OUTLINE, Offset(c.x - 9f, c.y - 12f), Size(18.5f, 4.4f), CornerRadius(2.2f), style = Stroke(0.35f))
+    box(Color.White, c.x - 10.4f, c.y - 12f, 21f, 4.4f, 2.2f)
+    drawRoundRect(OUTLINE, Offset(c.x - 10.4f, c.y - 12f), Size(21f, 4.4f), CornerRadius(2.2f), style = Stroke(0.35f))
     dot(Color.White, Offset(c.x - 13f, c.y - 19.5f), 2.4f)
     ring(OUTLINE, Offset(c.x - 13f, c.y - 19.5f), 2.4f, 0.35f)
 }
@@ -274,12 +274,14 @@ private fun DrawScope.gandhi(a: CatAnchors) {
     val frame = Color(0xFF3E2723)
     stick(Color(0xFFA1887F), Offset(a.front.x + 3f, 44f), Offset(a.front.x + 1f, 21f), 1.2f)
     dot(Color(0xFF8D6E63), Offset(a.front.x + 1f, 21f), 0.8f)
-    for (ex in floatArrayOf(c.x - 0.5f, c.x + 5.6f)) {
-        dot(Color(0x55FFFFFF), Offset(ex, c.y - 1.6f), 2.6f)
-        ring(frame, Offset(ex, c.y - 1.6f), 2.6f, 0.8f)
+    val near = c + CAT_EYE_NEAR
+    val far = c + CAT_EYE_FAR
+    for ((eye, radius) in listOf(near to 3.6f, far to 3.15f)) {
+        dot(Color(0x35FFFFFF), eye, radius)
+        ring(frame, eye, radius, 0.65f)
     }
-    drawPath(shape { moveTo(c.x + 2.1f, c.y - 2.1f); quadraticTo(c.x + 2.55f, c.y - 3.1f, c.x + 3f, c.y - 2.1f) }, frame, style = Stroke(0.6f))
-    stick(frame, Offset(c.x - 3.1f, c.y - 1.9f), Offset(c.x - 7.8f, c.y - 3.2f), 0.6f)
+    drawPath(shape { moveTo(near.x + 3.5f, near.y); quadraticTo(c.x + 1.6f, c.y - 3.7f, far.x - 3.1f, far.y) }, frame, style = Stroke(0.6f))
+    stick(frame, near - Offset(3.55f, 0.2f), c - Offset(9f, 3.4f), 0.6f)
 }
 
 /** Bhai Dooj: a tilak on the forehead and the aarti thali in front. */
