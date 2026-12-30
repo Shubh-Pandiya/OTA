@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.27
+- Tap Search to find orders, bills and payment advices together by party, particulars, LR number, transport, cheque or transaction number, or amount.
+
 2.0.26
 - OTA Business now requires Android 16 or newer.
 - The updater shows when a newer release requires an Android version your phone doesn't have.
