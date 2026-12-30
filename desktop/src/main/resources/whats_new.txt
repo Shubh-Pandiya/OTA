@@ -1,6 +1,11 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.4
+- Settled orders now leave the cloud only after every phone has synced them, and 7 days after this laptop first archived them.
+- If a payment or edit arrives for a bill already removed from the cloud, the laptop puts its whole group back so every phone shows the right balance.
+- Sync & Cloud → Export history… saves an encrypted file a phone can import to see older records, without using cloud space.
+
 1.18.3
 - View reviewed cheque details from your phone on the payment advice and its PDF. Only the text syncs; the photo stays on your phone.
 - Edit cheque details on desktop and see when the cheque amount differs from the advice paid total.
