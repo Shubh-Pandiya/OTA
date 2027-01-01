@@ -13,7 +13,6 @@ import com.example.otaapplication.data.PaymentMode
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -38,7 +37,6 @@ class AdviceProofOcrTest {
                 bitmap.recycle()
             }
             val read = BillScanner.read(context, Uri.fromFile(file))
-            assumeTrue("Requires the ML Kit Latin model on the test device", read != BillScanner.Outcome.ModelUnavailable)
             check(read is BillScanner.Outcome.Read) { "Could not read the generated cheque image" }
             val scan = requireNotNull(AdviceProofParser.read(read.rows))
             assertEquals(PaymentMode.CHEQUE, scan.mode)

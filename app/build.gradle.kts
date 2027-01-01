@@ -137,7 +137,7 @@ dependencies {
     // Encrypted local databases (SQLCipher; key wrapped by the Android Keystore).
     implementation(libs.sqlcipher.android)
     implementation(libs.androidx.sqlite)
-    // Bill scanning: on-device text recognition, model from Google Play services (not in the APK).
+    // Bundle the Latin OCR model so sideloaded APKs can scan offline on first use.
     implementation(libs.mlkit.text.recognition)
     // Home-screen widget.
     implementation(libs.androidx.glance.appwidget)

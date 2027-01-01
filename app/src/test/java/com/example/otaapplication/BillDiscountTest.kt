@@ -2,6 +2,7 @@ package com.example.otaapplication
 
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillDiscount
+import com.example.otaapplication.data.BillScanParser
 import com.example.otaapplication.data.DiscountDraft
 import com.example.otaapplication.data.DiscountKind
 import com.example.otaapplication.data.GstSetting
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class BillDiscountTest {
     @After
@@ -78,5 +80,27 @@ class BillDiscountTest {
         // Blank lines are dropped, bad numbers are invalid.
         assertNull(DiscountDraft().toDiscount())
         assertTrue(!DiscountDraft(amount = "x").valid)
+    }
+
+    @Test
+    fun fillFromScanKeepsVerifiedValuesAndExistingDispatchDetails() {
+        val state = BillFieldsState(lrNo = "LR-7", transport = "Fixture Freight")
+        val scan = BillScanParser.parse(listOf(
+            "Invoice Date: 14/07/2026",
+            "Description  Qty  Rate  Discount %  Amount",
+            "Fixture cloth  10 Mtr  100  5%  950",
+            "IGST 5%  47.50",
+            "Grand Total  998"
+        ), LocalDate.of(2026, 8, 1))
+        state.fillFromScan(scan.date?.toEpochDay(), scan.items, scan.discounts, scan.gstPercent, "999")
+
+        val bill = state.details()
+        assertEquals(LocalDate.of(2026, 7, 14), bill.billDate)
+        assertEquals(5.0, bill.gstPercent)
+        assertEquals(999.0, bill.amount)
+        assertEquals("Fixture cloth", bill.items.single().particulars)
+        assertEquals(BillDiscount(DiscountKind.OTHER, null, 50.0, "Item discounts"), bill.discounts.single())
+        assertEquals("LR-7", bill.lrNo)
+        assertEquals("Fixture Freight", bill.transport)
     }
 }

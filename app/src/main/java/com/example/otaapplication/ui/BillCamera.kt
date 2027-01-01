@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
 import android.util.Range
+import android.view.Surface
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.ImageCapture
@@ -28,7 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Observer
-import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import java.io.IOException
@@ -37,7 +39,9 @@ import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun rememberCameraPermission(onGranted: () -> Unit): () -> Unit {
@@ -55,7 +59,8 @@ internal fun rememberCameraPermission(onGranted: () -> Unit): () -> Unit {
 @Composable
 internal fun BillCamera(onDismiss: () -> Unit, title: String = "Bill camera", onCaptured: (File) -> Unit) {
     val context = LocalContext.current
-    val owner = checkNotNull(LocalView.current.findViewTreeLifecycleOwner())
+    val owner = LocalLifecycleOwner.current
+    val view = LocalView.current
     val previewView = remember(context) { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var session by remember { mutableStateOf<BillCameraSession?>(null) }
     var streaming by remember { mutableStateOf(false) }
@@ -84,31 +89,65 @@ internal fun BillCamera(onDismiss: () -> Unit, title: String = "Bill camera", on
         try {
             val provider = ProcessCameraProvider.getInstance(context).getOn(context.mainExecutor)
             val back = CameraSelector.DEFAULT_BACK_CAMERA
-            val extensions = try {
-                ExtensionsManager.getInstanceAsync(context, provider).getOn(context.mainExecutor)
+            val nightSelector = try {
+                val extensions = withTimeoutOrNull(1500) {
+                    ExtensionsManager.getInstanceAsync(context, provider).getOn(context.mainExecutor)
+                }
+                if (extensions == null) Log.w("BillCamera", "Camera extensions did not initialize in time")
+                extensions?.takeIf { it.isExtensionAvailable(back, ExtensionMode.NIGHT) }
+                    ?.getExtensionEnabledCameraSelector(back, ExtensionMode.NIGHT)
             } catch (e: ExecutionException) {
                 Log.w("BillCamera", "Camera extensions not available", e)
                 null
+            } catch (e: RuntimeException) {
+                if (e is CancellationException) throw e
+                Log.w("BillCamera", "Camera extensions not available", e)
+                null
             }
-            val nightSelector = extensions?.takeIf { it.isExtensionAvailable(back, ExtensionMode.NIGHT) }
-                ?.getExtensionEnabledCameraSelector(back, ExtensionMode.NIGHT)
-            val preview = Preview.Builder().setTargetFrameRate(Range(15, 30)).build()
-                .apply { setSurfaceProvider(previewView.surfaceProvider) }
-            val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
-            val camera = if (nightSelector != null) {
+            fun bind(selector: CameraSelector, useNight: Boolean): Camera {
+                val rotation = view.display?.rotation ?: Surface.ROTATION_0
+                val preview = Preview.Builder().setTargetRotation(rotation)
+                    .apply { if (!useNight) setTargetFrameRate(Range(15, 30)) }
+                    .build().apply { setSurfaceProvider(previewView.surfaceProvider) }
+                val capture = ImageCapture.Builder().setTargetRotation(rotation)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
                 try {
-                    provider.bindToLifecycle(owner, nightSelector, preview, capture).also { night = true }
-                } catch (e: IllegalArgumentException) {
-                    Log.w("BillCamera", "Night capture not available with these use cases", e)
-                    provider.bindToLifecycle(owner, back, preview, capture)
+                    return provider.bindToLifecycle(owner, selector, preview, capture).also {
+                        session = BillCameraSession(provider, preview, capture)
+                    }
+                } catch (e: RuntimeException) {
+                    provider.unbind(preview, capture)
+                    throw e
                 }
-            } else provider.bindToLifecycle(owner, back, preview, capture)
-            session = BillCameraSession(provider, preview, capture)
+            }
+            val nightCamera = nightSelector?.let { selector ->
+                try {
+                    bind(selector, useNight = true).also { night = true }
+                } catch (e: RuntimeException) {
+                    if (e is CancellationException) throw e
+                    Log.w("BillCamera", "Night capture not available with these use cases", e)
+                    null
+                }
+            }
+            val camera = if (nightCamera != null && withTimeoutOrNull(4000) { snapshotFlow { streaming }.first { it } } == true) {
+                nightCamera
+            } else {
+                if (nightCamera != null) {
+                    Log.w("BillCamera", "Night mode did not start preview; switching to the standard camera")
+                    session?.let { provider.unbind(it.preview, it.capture) }
+                    session = null
+                    night = false
+                }
+                bind(back, useNight = false)
+            }
             if (!night && camera.cameraInfo.isLowLightBoostSupported) {
                 try {
                     camera.cameraControl.enableLowLightBoostAsync(true).getOn(context.mainExecutor)
                     boost = true
                 } catch (e: ExecutionException) {
+                    Log.w("BillCamera", "Low-light preview not available with these use cases", e)
+                } catch (e: RuntimeException) {
+                    if (e is CancellationException) throw e
                     Log.w("BillCamera", "Low-light preview not available with these use cases", e)
                 }
             }
@@ -151,6 +190,7 @@ internal fun BillCamera(onDismiss: () -> Unit, title: String = "Bill camera", on
                             return@Button
                         }
                         takingPhoto = true
+                        capture.targetRotation = previewView.display?.rotation ?: view.display?.rotation ?: Surface.ROTATION_0
                         capture.takePicture(ImageCapture.OutputFileOptions.Builder(output).build(), context.mainExecutor,
                             object : ImageCapture.OnImageSavedCallback {
                                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {

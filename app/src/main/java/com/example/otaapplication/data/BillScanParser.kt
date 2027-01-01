@@ -36,24 +36,25 @@ object BillScanParser {
         val isEmpty: Boolean get() = billNo == null && date == null && items.isEmpty() && discounts.isEmpty() && gstPercent == null && amount == null
     }
 
-    private val billNoRegex = Regex(
-        """(?i)\b(?:tax\s+)?(?:invoice|inv|bill|memo)\s*\.?\s*(?:number|num|no|#)\s*\.?\s*[:\-.]?\s*([A-Z0-9][A-Z0-9/\-]{0,24})"""
-    )
-    private val numericDate = Regex("""\b(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4}|\d{2})\b""")
+    private val billNoLabel = Regex("""(?i)\b(?:invoice|inv|bill|memo)\.?\s*(?:(?:number|num|no)\b|#)\.?""")
+    private val billNoValue = Regex("""(?i)^[A-Z0-9][A-Z0-9/_\-]{0,24}(?=\s|[.,;:)]|$)""")
+    private val numericDate = Regex("""(?<![\d/\-])(\d{1,2})\s*([/.\-])\s*(\d{1,2})\s*\2\s*(\d{4}|\d{2})\b""")
+    private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val textDate = Regex("""(?i)\b(\d{1,2})(?:st|nd|rd|th)?[\s\-/.,]*(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-/.,']*(\d{4}|\d{2})\b""")
     private val dateLabels = listOf(
-        Regex("""(?i)\b(?:invoice\s+date|inv\.?\s+date|bill\s+date|dated)\b"""),
-        Regex("""(?i)(?<!due\s)(?<!lr\s)(?<!challan\s)\b(?:date|dt)\b""")
+        Regex("""(?i)\b(?:invoice\s+date|inv\.?\s+date|bill\s+date|date\s+of\s+issue)\b"""),
+        Regex("""(?i)\b(?:dated|date|dt)\b""")
     )
+    private val otherDate = Regex("""(?i)\b(?:due|lr|l/r|challan|dispatch|despatch|delivery|order|e-way\s+bill)\s+(?:date|dt|dated)\b""")
     private val gstRegex = Regex("""(?i)\b(c|s|i|ut)?\s?gst\b[^%\d\n]{0,14}(\d{1,2}(?:\.\d{1,2})?)\s*%""")
     private val percentRegex = Regex("""(\d{1,2}(?:\.\d{1,2})?)\s*%""")
     private val discountRegex = Regex("""(?i)\b(discount|disc\b|disc\.|c\.\s?d\b|cash\s+disc)""")
     private val cashDiscountRegex = Regex("""(?i)\b(cash|c\.\s?d\b|cd\b)""")
     private val numberToken = Regex("""^[₹]?(\d{1,3}(?:,\d{2,3})+|\d+)(\.\d+)?$""")
     private val nonItemRow = Regex(
-        """(?i)\b(total|sub\s*total|cgst|sgst|igst|utgst|gst|tax|taxable|discount|disc|round|rupees|words|bank|ifsc|a/c|account|balance|freight|packing|cartage|insurance|grand|gstin|pan|phone|mobile|invoice|dated|date|terms)\b"""
+        """(?i)\b(total|sub\s*total|cgst|sgst|igst|utgst|gst|tax|taxable|discount|disc|round|rupees|words|bank|ifsc|a/c|account|balance|freight|packing|cartage|insurance|grand|gstin|pan|phone|mobile|invoice|dated|date|terms|transport|lr\s+no)\b"""
     )
-    private val gstRates = setOf(0.0, 3.0, 5.0, 12.0, 18.0, 28.0)
+    private val gstRates = setOf(0.0, 3.0, 5.0, 12.0, 18.0, 28.0, 40.0)
 
     private val amountLabels = listOf(
         Regex("""(?i)\bgrand\s+total\b"""),
@@ -61,10 +62,12 @@ object BillScanParser {
         Regex("""(?i)\bnet\s+(amount|payable|total|value)\b|\bamount\s+payable\b|\btotal\s+amount\b"""),
         Regex("""(?i)\btotal\b""")
     )
-    private val notAmountTotal = Regex("""(?i)\b(sub\s*total|taxable|total\s+(qty|quantity|pcs|mtrs?|meters?|tax|gst)|before\s+tax)\b""")
+    private val notAmountTotal = Regex("""(?i)\b(sub\s*total|taxable|total\s+(qty|quantity|pcs|mtrs?|meters?|tax|gst|disc(?:ount)?|items?)|before\s+tax)\b""")
+    private val columnBreak = Regex("""\s{2,}""")
+    private fun cells(row: String) = row.trim().split(columnBreak)
 
     fun parse(rows: List<String>, today: LocalDate = LocalDate.now(), profile: ScanProfile? = null): Result {
-        val clean = rows.map { it.replace('\t', ' ').trim() }.filter { it.isNotEmpty() }
+        val clean = rows.map { it.replace("\t", "  ").replace('\u00a0', ' ').trim() }.filter { it.isNotEmpty() }
             .map { fixNumbers(it, profile?.charFixes.orEmpty()) }
         val read = items(clean, profile)
         val items = read.map { it.item }
@@ -72,12 +75,18 @@ object BillScanParser {
         val unsure = mutableSetOf<Field>()
         val date = date(clean, today, profile) { unsure += Field.DATE }
         val amount = amount(clean, linesTotal, profile) { unsure += Field.AMOUNT }
+        val gst = gstReading(clean)
+        val gstPercent = gst.rate ?: profile?.gstPercent?.takeUnless { gst.hasEvidence }?.also { unsure += Field.GST }
         return Result(
             billNo = billNo(clean, profile),
             date = date,
             items = items,
-            discounts = discounts(clean, linesTotal),
-            gstPercent = gst(clean) ?: profile?.gstPercent,
+            discounts = discounts(clean, linesTotal).ifEmpty {
+                read.mapNotNull { it.discount }.sum().takeIf { it > 0 }?.let {
+                    listOf(DiscountDraft(kind = DiscountKind.OTHER, amount = PaymentMath.plain(PaymentMath.round2(it)), remark = "Item discounts"))
+                }.orEmpty()
+            },
+            gstPercent = gstPercent,
             amount = amount,
             unsure = unsure,
             rawUnits = read.map { it.rawUnit },
@@ -95,7 +104,7 @@ object BillScanParser {
      * letters only, lower case ("Invoice No. :" → "invoice no"). Null when nothing is printed there.
      */
     internal fun labelBefore(row: String, start: Int): String? {
-        val cell = row.substring(0, start).trimEnd().split(Regex("""\s{2,}""")).last()
+        val cell = cells(row.substring(0, start)).last()
         val words = cell.lowercase().split(Regex("""[^a-z]+""")).filter { it.isNotEmpty() }
         return words.takeLast(3).joinToString(" ").ifBlank { null }
     }
@@ -133,42 +142,63 @@ object BillScanParser {
 
     // ------------------------------------------------------------------ fields
 
+    /** A label's value may follow it inline, in the next column, or directly below it. */
+    private fun labeledValues(rows: List<String>, label: Regex, reject: Regex? = null): Sequence<String> = sequence {
+        for ((i, row) in rows.withIndex()) {
+            val columns = cells(row)
+            for ((j, column) in columns.withIndex()) {
+                val match = label.findAll(column).firstOrNull { match ->
+                    reject == null || reject.findAll(column).none { match.range.first in it.range }
+                } ?: continue
+                val inline = column.substring(match.range.last + 1).trimStart(' ', ':', '#', '.')
+                if (inline.isNotEmpty()) yield(inline)
+                else {
+                    columns.getOrNull(j + 1)?.let { yield(it) }
+                    rows.getOrNull(i + 1)?.let(::cells)?.getOrNull(j)?.let { yield(it) }
+                }
+            }
+        }
+    }
+
     fun billNo(rows: List<String>, profile: ScanProfile? = null): String? {
         val fixes = profile?.charFixes.orEmpty()
-        fun candidate(text: String): String? = text.split(Regex("""\s+""")).asSequence()
-            .map { it.trim(':', '.', '-', '#', ',', ';', '(', ')').trimEnd('/') }
-            .map { fixBillNo(it, fixes) }
-            .firstOrNull { it.length >= 2 && it.any(Char::isDigit) && !looksLikeDate(it) }
-        profile?.billNoLabel?.let { label ->
-            val regex = labelRegex(label)
-            rows.firstNotNullOfOrNull { row -> regex.find(row)?.let { candidate(row.substring(it.range.last + 1).take(40)) } }?.let { return it }
+        fun candidate(text: String): String? {
+            val value = text.trimStart(' ', ':', '.', '-', '#', '(')
+            if (dateAtStart(value)) return null
+            return billNoValue.find(value)?.value?.trimEnd('-', '/')
+                ?.let { fixBillNo(it, fixes) }?.takeIf { it.any(Char::isDigit) }
         }
-        rows.firstNotNullOfOrNull { row ->
-            billNoRegex.findAll(row).map { fixBillNo(it.groupValues[1].trimEnd('-', '/', '.'), fixes) }
-                .firstOrNull { no -> no.any(Char::isDigit) && !looksLikeDate(no) }
-        }?.let { return it }
+        for (label in listOfNotNull(profile?.billNoLabel?.let(::labelRegex), billNoLabel)) {
+            labeledValues(rows, label).firstNotNullOfOrNull(::candidate)?.let { return it }
+        }
         return profile?.billNoRow?.let { rows.getOrNull(it) }?.let(::candidate)
     }
 
-    private fun looksLikeDate(text: String) = numericDate.matches(text)
+    private fun dateAtStart(text: String): Boolean {
+        if (isoDate.find(text)?.range?.first == 0 || textDate.find(text)?.range?.first == 0) return true
+        val match = numericDate.find(text)?.takeIf { it.range.first == 0 } ?: return false
+        return ScanProfile.DateOrder.entries.any { numeric(match, it) != null }
+    }
 
     fun date(rows: List<String>, today: LocalDate, profile: ScanProfile? = null, onUnsure: () -> Unit = {}): LocalDate? {
         val order = profile?.dateOrder ?: ScanProfile.DateOrder.DMY
-        fun datesIn(row: String): List<LocalDate> =
-            (numericDate.findAll(row).mapNotNull { numeric(it, order) } + textDate.findAll(row).mapNotNull { textual(it) })
+        fun datesIn(cell: String, atStart: Boolean = false): Sequence<LocalDate> {
+            fun matches(regex: Regex) = regex.findAll(cell).filter { !atStart || it.range.first == 0 }
+            return (matches(isoDate).mapNotNull { runCatching { LocalDate.parse(it.value) }.getOrNull() } +
+                matches(numericDate).mapNotNull { numeric(it, order) } +
+                matches(textDate).mapNotNull { textual(it) })
                 .filter { !it.isBefore(LocalDate.of(2000, 1, 1)) && !it.isAfter(today.plusDays(31)) }
-                .toList()
-        // A labelled date (on the row or just under the label) wins over any other date on the page.
-        val labels = listOfNotNull(profile?.dateLabel?.let(::labelRegex)) + dateLabels
-        for (label in labels) rows.forEachIndexed { i, row ->
-            val at = label.find(row) ?: return@forEachIndexed
-            (datesIn(row.substring(at.range.first)) + rows.getOrNull(i + 1)?.let { datesIn(it) }.orEmpty()).firstOrNull()?.let { return it }
         }
-        return rows.firstNotNullOfOrNull { datesIn(it).firstOrNull() }?.also { onUnsure() }
+        for (label in listOfNotNull(profile?.dateLabel?.let(::labelRegex)) + dateLabels) {
+            labeledValues(rows, label, otherDate)
+                .firstNotNullOfOrNull { datesIn(it, atStart = true).firstOrNull() }?.let { return it }
+        }
+        return rows.asSequence().flatMap(::cells).filterNot { otherDate.containsMatchIn(it) }
+            .firstNotNullOfOrNull { datesIn(it).firstOrNull() }?.also { onUnsure() }
     }
 
     internal fun numeric(m: MatchResult, order: ScanProfile.DateOrder): LocalDate? {
-        val (a, b, y) = m.destructured
+        val (a, _, b, y) = m.destructured
         val year = y.toInt().let { if (y.length == 2) 2000 + it else it }
         val (d, mo) = if (order == ScanProfile.DateOrder.MDY) b to a else a to b
         return runCatching { LocalDate.of(year, mo.toInt(), d.toInt()) }.getOrNull()
@@ -187,36 +217,63 @@ object BillScanParser {
         return runCatching { LocalDate.of(year, month, d.toInt()) }.getOrNull()
     }
 
-    /** GST %: IGST, else CGST + SGST (or twice one of them), else a plain "GST 5%". Only standard rates. */
-    fun gst(rows: List<String>): Double? {
-        var igst: Double? = null
-        var cgst: Double? = null
-        var sgst: Double? = null
-        var plain: Double? = null
-        for (row in rows) for (m in gstRegex.findAll(row)) {
-            val rate = m.groupValues[2].toDoubleOrNull() ?: continue
-            when (m.groupValues[1].lowercase()) {
-                "i" -> igst = igst ?: rate
-                "c" -> cgst = cgst ?: rate
-                "s", "ut" -> sgst = sgst ?: rate
-                else -> plain = plain ?: rate
+    fun gst(rows: List<String>): Double? = gstReading(rows).rate
+
+    private data class GstReading(val rate: Double?, val hasEvidence: Boolean)
+    private val taxColumn = Regex("""(?i)^(igst|cgst|sgst|utgst|gst)\s*(?:rate(?:\s*\(%\))?|\(?%\)?)$""")
+
+    private fun gstReading(rows: List<String>): GstReading {
+        val rates = mutableMapOf<String, MutableSet<Double>>()
+        fun add(kind: String, rate: Double) {
+            val key = if (kind == "utgst") "sgst" else kind
+            rates.getOrPut(key) { mutableSetOf() }.add(rate)
+        }
+        var columns: List<MatchResult?> = emptyList()
+        for (row in rows) {
+            val cells = cells(row)
+            val header = cells.map(taxColumn::matchEntire)
+            if (header.any { it != null }) {
+                columns = header
+                continue
+            }
+            if (cells.size == columns.size && cells.all { numbers(it).size == 1 }) {
+                columns.forEachIndexed { i, match ->
+                    if (match != null) add(match.groupValues[1].lowercase(), numbers(cells[i]).single().value)
+                }
+            } else columns = emptyList()
+            for (m in gstRegex.findAll(row)) {
+                add(m.groupValues[1].lowercase() + "gst", m.groupValues[2].toDouble())
             }
         }
-        val total = igst ?: when {
-            cgst != null && sgst != null -> cgst + sgst
+        if (rates.isEmpty()) return GstReading(null, false)
+        if (rates.values.any { it.size > 1 }) return GstReading(null, true)
+        val igst = rates["igst"]?.single()
+        val cgst = rates["cgst"]?.single()
+        val sgst = rates["sgst"]?.single()
+        val plain = rates["gst"]?.single()
+        val total = when {
+            igst != null -> igst.takeIf { cgst == null && sgst == null }
+            cgst != null && sgst != null -> (cgst + sgst).takeIf { cgst == sgst }
             cgst != null -> cgst * 2
             sgst != null -> sgst * 2
             else -> plain
         }
-        return total?.let { PaymentMath.round2(it) }?.takeIf { it in gstRates }
+        return GstReading(total?.let(PaymentMath::round2)?.takeIf { it in gstRates && (plain == null || it == plain) }, true)
     }
 
     /** The bill's total: a learned label first, else the strongest "total" label wins, and its largest figure. */
     fun amount(rows: List<String>, linesTotal: Double?, profile: ScanProfile? = null, onUnsure: () -> Unit = {}): Double? {
         val labels = listOfNotNull(profile?.amountLabel?.let(::labelRegex)) + amountLabels
         labels.forEachIndexed { i, label ->
-            val found = rows.filter { label.containsMatchIn(it) && !notAmountTotal.containsMatchIn(it) }
-                .mapNotNull { row -> numbers(row).filterNot { it.percent }.maxOfOrNull { it.value } }
+            val found = rows.mapIndexedNotNull { index, row ->
+                if (notAmountTotal.containsMatchIn(row)) return@mapIndexedNotNull null
+                val match = label.find(row) ?: return@mapIndexedNotNull null
+                val inline = row.substring(match.range.last + 1).trimStart(' ', ':', '=', '-')
+                val values = numbers(inline).filterNot { it.percent }
+                values.maxOfOrNull { it.value } ?: if (inline.isEmpty()) {
+                    rows.getOrNull(index + 1)?.let(::money)
+                } else null
+            }
                 .filter { it >= 1.0 && (linesTotal == null || it >= linesTotal * 0.5) }
             if (found.isNotEmpty()) {
                 if (i == labels.lastIndex) onUnsure()
@@ -226,12 +283,13 @@ object BillScanParser {
         return null
     }
 
-    fun discounts(rows: List<String>, linesTotal: Double?): List<DiscountDraft> = rows
-        .filter { discountRegex.containsMatchIn(it) && !Regex("""(?i)\btotal\b""").containsMatchIn(it) }
-        .mapNotNull { row ->
-            val percent = percentRegex.find(row)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0 && it < 50 }
-            val amount = numbers(row).filterNot { it.percent }.lastOrNull()?.value
-                ?.takeIf { it > 0 && (linesTotal == null || it < linesTotal) && it != percent }
+    fun discounts(rows: List<String>, linesTotal: Double?): List<DiscountDraft> =
+        rows.mapNotNull { row ->
+            val label = discountRegex.find(row) ?: return@mapNotNull null
+            val suffix = row.substring(label.range.last + 1).trimStart(' ', ':', '.', '-')
+            val percent = percentRegex.find(suffix)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0 && it < 100 }
+            val amount = numbers(suffix).lastOrNull { !it.percent }?.value
+                ?.takeIf { it > 0 && (linesTotal == null || it < linesTotal) }
             if (percent == null && amount == null) return@mapNotNull null
             val cash = cashDiscountRegex.containsMatchIn(row)
             val remark = row.substringBefore(':').replace(Regex("""[\d.,%@₹]+"""), " ").replace(Regex("""\s+"""), " ").trim().take(30)
@@ -246,7 +304,7 @@ object BillScanParser {
 
     // ------------------------------------------------------------------ item lines
 
-    private class Num(val value: Double, val index: Int, val percent: Boolean, val integerLike: Boolean, val digits: Int)
+    private class Num(val value: Double, val index: Int, val percent: Boolean)
 
     private fun numbers(row: String): List<Num> {
         val tokens = tokens(row)
@@ -259,10 +317,13 @@ object BillScanParser {
     private fun number(raw: String, index: Int, next: String?): Num? {
         val percent = raw.endsWith("%") || next == "%"
         val text = raw.removeSuffix("%").removePrefix("Rs.").removePrefix("Rs").removePrefix("₹").removeSuffix("/-")
-        val m = numberToken.matchEntire(text) ?: return null
+        if (!numberToken.matches(text)) return null
         val value = text.replace(",", "").toDoubleOrNull() ?: return null
-        return Num(value, index, percent, m.groupValues[2].isEmpty() && !text.contains(','), text.count(Char::isDigit))
+        return Num(value, index, percent)
     }
+
+    private fun money(cell: String): Double? =
+        number(cell.replace(Regex("""(?i)^(?:inr|rs\.?|₹)\s*"""), ""), 0, null)?.takeUnless { it.percent }?.value
 
     /** "120.5mtr" or "120.5 mtrs": the unit word printed on or right after the quantity, as printed. */
     private fun unitWordAt(tokens: List<String>, index: Int): String? {
@@ -271,15 +332,75 @@ object BillScanParser {
     }
 
     private fun unitOf(word: String?, profile: ScanProfile?): QtyUnit? = word?.let {
-        profile?.unitAliases?.get(it.lowercase())?.let(QtyUnit::ofCode) ?: QtyUnit.ofAlias(it)
+        profile?.unitAliases?.get(it.lowercase())?.let(QtyUnit::ofCode) ?: QtyUnit.ofAlias(it) ?: when (it.lowercase()) {
+            "nos", "nos.", "numbers", "num" -> QtyUnit.PCS
+            else -> null
+        }
     }
 
-    internal class ItemRead(val item: OrderItem, val rawUnit: String?, val rawParticulars: String)
+    internal data class ItemRead(val item: OrderItem, val rawUnit: String?, val rawParticulars: String, val discount: Double? = null)
 
     fun items(rows: List<String>): List<OrderItem> = items(rows, null).map { it.item }
 
-    internal fun items(rows: List<String>, profile: ScanProfile?): List<ItemRead> = rows.mapNotNull { item(it, profile) }
-        .mapIndexed { i, read -> ItemRead(read.item.copy(serialNo = (i + 1).toString()), read.rawUnit, read.rawParticulars) }
+    internal fun items(rows: List<String>, profile: ScanProfile?): List<ItemRead> {
+        var table: ItemTable? = null
+        val read = mutableListOf<ItemRead>()
+        for (row in rows) {
+            val cells = cells(row)
+            val header = itemTable(cells)
+            if (header != null) {
+                table = header
+                continue
+            }
+            if (nonItemRow.containsMatchIn(row)) {
+                table = null
+                continue
+            }
+            val line = table?.read(cells, profile) ?: item(row, profile) ?: continue
+            read += line.copy(item = line.item.copy(serialNo = (read.size + 1).toString()))
+        }
+        return read
+    }
+
+    private class ItemTable(
+        val size: Int, val description: Int, val qty: Int, val unit: Int,
+        val rate: Int, val amount: Int, val discount: Int, val discountPercent: Boolean
+    ) {
+        fun read(cells: List<String>, profile: ScanProfile?): ItemRead? {
+            if (cells.size != size) return null
+            val qtyTokens = tokens(cells[qty])
+            val quantity = itemNums(qtyTokens).singleOrNull()?.value?.takeIf { it > 0 } ?: return null
+            val price = money(cells[rate])?.takeIf { it > 0 } ?: return null
+            val value = money(cells[amount]) ?: return null
+            val particulars = cells[description].takeIf { it.count(Char::isLetter) >= 3 } ?: return null
+            val unitWord = cells.getOrNull(unit)?.trimEnd('.') ?: unitWordAt(qtyTokens, 0)
+            val gross = quantity * price
+            val deduction = cells.getOrNull(discount)?.let {
+                if (it == "-" || it == "—") return@let 0.0
+                if (discountPercent || it.endsWith('%')) {
+                    val percent = it.removeSuffix("%").trim().toDoubleOrNull()?.takeIf { n -> n in 0.0..100.0 } ?: return null
+                    gross * percent / 100
+                } else money(it) ?: return null
+            } ?: 0.0
+            if (deduction > gross || !amountFits(gross - deduction, value)) return null
+            return itemRead(particulars, quantity, price, unitWord, unitOf(unitWord, profile), profile, deduction.takeIf { it > 0 })
+        }
+    }
+
+    private fun itemTable(cells: List<String>): ItemTable? {
+        fun column(pattern: String) = cells.indexOfFirst { Regex(pattern, RegexOption.IGNORE_CASE).matches(it.trimEnd('.')) }
+        val description = column("""description(?:\s+of\s+(?:goods|items))?|particulars|item(?:\s+name)?|product""")
+        val qty = column("""qty|quantity""")
+        val rate = column("""rate(?:\s+per\s+unit)?|unit\s+(?:price|rate)|price""")
+        val amount = column("""(?:net\s+)?amount|taxable\s+(?:value|amount)|value""")
+        if (minOf(description, qty, rate, amount) < 0) return null
+        val unit = column("""uom|unit|units|per""")
+        val discount = column("""disc(?:ount)?\.?(?:\s*(?:amt|amount|\(?%\)?))?""")
+        return ItemTable(cells.size, description, qty, unit, rate, amount, discount, cells.getOrNull(discount)?.contains('%') == true)
+    }
+
+    private fun amountFits(expected: Double, printed: Double): Boolean =
+        abs(expected - printed) <= maxOf(1.0, printed * 0.01)
 
     /** The figures of a would-be item row, with units glued on ("120.5mtr") counting as figures. */
     internal fun itemFigures(row: String): List<Double> = itemNums(tokens(row)).map { it.value }
@@ -295,7 +416,6 @@ object BillScanParser {
      * that, a row laid out like the supplier's learned item columns is read by position.
      */
     private fun item(row: String, profile: ScanProfile?): ItemRead? {
-        if (nonItemRow.containsMatchIn(row)) return null
         val tokens = tokens(row)
         val nums = itemNums(tokens)
         if (nums.size < 2) return null
@@ -307,11 +427,12 @@ object BillScanParser {
                 val qty = nums[q]
                 val rate = nums[r]
                 if (qty.value <= 0 || rate.value <= 0) continue
-                if (best == null && abs(qty.value * rate.value - amount.value) <= maxOf(1.0, amount.value * 0.01)) best = qty to rate
+                if (best == null && amountFits(qty.value * rate.value, amount.value)) best = qty to rate
             }
             if (best != null) break
         }
-        if (best == null) profile?.columns?.takeIf { it.count == nums.size }?.let { c -> best = nums[c.qty] to nums[c.rate] }
+        if (best == null) profile?.columns?.takeIf { it.count == nums.size && it.qty >= 0 && it.rate in it.qty + 1 until nums.size }
+            ?.let { c -> best = nums[c.qty] to nums[c.rate] }
         val (qty, rate) = best ?: return null
         if (qty.value <= 0 || rate.value <= 0) return null
         val first = qty.index
@@ -325,45 +446,67 @@ object BillScanParser {
         if (raw.count(Char::isLetter) < 3) return null
         val unitWord = unitWordAt(tokens, qty.index)
         val unit = unitOf(unitWord, profile)
-            ?: tokens.drop(first).firstNotNullOfOrNull { QtyUnit.ofAlias(it.trimEnd('.')) }
-            ?: profile?.defaultUnit?.let(QtyUnit::ofCode)
+            ?: tokens.subList(first, rate.index).firstNotNullOfOrNull { unitOf(it.trimEnd('.'), profile) }
+        return itemRead(raw, qty.value, rate.value, unitWord, unit, profile)
+    }
+
+    private fun itemRead(
+        raw: String, qty: Double, rate: Double, unitWord: String?, unit: QtyUnit?, profile: ScanProfile?, discount: Double? = null
+    ): ItemRead {
         val particulars = profile?.particulars?.get(ScanProfile.key(raw)) ?: raw
         return ItemRead(
             OrderItem(
                 particulars = particulars,
-                quantity = PaymentMath.plain(qty.value),
-                rate = PaymentMath.plain(rate.value),
-                unit = (unit ?: QtyUnit.DEFAULT).code
+                quantity = PaymentMath.plain(qty),
+                rate = PaymentMath.plain(rate),
+                unit = (unit ?: profile?.defaultUnit?.let(QtyUnit::ofCode) ?: QtyUnit.DEFAULT).code
             ),
             rawUnit = unitWord,
-            rawParticulars = raw
+            rawParticulars = raw,
+            discount = discount
         )
     }
 
     // ------------------------------------------------------------------ supplier
 
-    /**
-     * The one catalog party named near the top of the bill (or after "For"), when exactly one fits:
-     * the text must be that party's name (ignoring M/s, Shri, Pvt Ltd and the like), or its name
-     * followed by more words such as a city. Two candidates, or none, suggest nothing.
-     */
-    fun supplier(rows: List<String>, catalogNames: Collection<String>): String? {
-        val catalog = catalogNames.map { it to PartyMatch.core(it) }.filter { it.second.replace(" ", "").length >= 4 }
-        if (catalog.isEmpty()) return null
-        val texts = (rows.take(12) + rows.filter { Regex("""(?i)^\s*for\b""").containsMatchIn(it) })
-            .flatMap { row -> listOf(row) + row.split(Regex("""\s{2,}""")) }
-            .map { it.replace(Regex("""(?i)^\s*(for|from|supplier|sold\s+by|seller)\s*[:\-]?\s*"""), "").trim() }
-            .filter { it.count(Char::isLetter) >= 3 }
-            .distinct()
-        val found = LinkedHashSet<String>()
-        for (text in texts) {
-            val core = PartyMatch.core(text)
-            if (core.isEmpty()) continue
-            val tight = core.replace(" ", "")
-            val fits = catalog.filter { (_, c) -> core == c || tight == c.replace(" ", "") || core.startsWith("$c ") }
-            // The most specific catalog party wins ("Sajan Shree Aparels India" over "Sajan Shree Aparels").
-            fits.maxByOrNull { it.second.length }?.let { found += SearchText.partyKey(it.first) + "\u0000" + it.first }
+    private val buyerLabel = Regex("""(?i)^\s*(?:bill(?:ed)?\s+to|buyer|consignee|ship(?:ped)?\s+to|sold\s+to|recipient|party(?:\s+(?:details|name))?(?=\s*:|$))\b""")
+    private val signatureLabel = Regex("""(?i)^\s*for\b""")
+    private val sellerLabel = Regex("""(?i)^\s*(?:for|from|supplier|sold\s+by|seller)\b\s*[:\-]?\s*""")
+    private val businessPrefix = Regex("""(?i)^m\s*/\s*s\.?\s+""")
+
+    internal fun supplierHeader(rows: List<String>, maxRows: Int): List<String> = buildList {
+        for (row in rows.take(maxRows)) {
+            val columns = cells(row)
+            addAll(columns.takeWhile { !buyerLabel.containsMatchIn(it) }.filterNot { signatureLabel.containsMatchIn(it) })
+            if (columns.any { buyerLabel.containsMatchIn(it) }) break
         }
-        return found.singleOrNull()?.substringAfter('\u0000')
+    }
+
+    /** A single catalog match from the supplier header or signature; ambiguity is not a suggestion. */
+    fun supplier(rows: List<String>, catalogNames: Collection<String>): String? =
+        supplierCandidates(rows, catalogNames).singleOrNull()
+
+    internal fun supplierCandidates(rows: List<String>, catalogNames: Collection<String>): Set<String> {
+        val catalog = catalogNames.map { it to PartyMatch.core(it) }.filter { it.second.replace(" ", "").length >= 4 }
+        if (catalog.isEmpty()) return emptySet()
+        val labeled = rows.flatMap(::cells).filter { sellerLabel.containsMatchIn(it) }
+        fun find(candidates: List<String>): Set<String> = buildSet {
+            for (candidate in candidates.distinct()) {
+                val text = candidate.replace(sellerLabel, "").trim()
+                fun exact(value: String) = catalog.filter { (name, _) -> SearchText.partyKey(name) == SearchText.partyKey(value) }
+                val exact = exact(text).ifEmpty { exact(text.replace(businessPrefix, "")) }
+                if (exact.isNotEmpty()) {
+                    addAll(exact.map { it.first })
+                    continue
+                }
+                val core = PartyMatch.core(text)
+                val tight = core.replace(" ", "")
+                val fits = catalog.filter { (_, c) -> tight == c.replace(" ", "") || core.startsWith("$c ") }
+                val longest = fits.maxOfOrNull { it.second.replace(" ", "").length } ?: continue
+                addAll(fits.filter { it.second.replace(" ", "").length == longest }.map { it.first })
+            }
+        }
+        // A signature can omit the company suffix. The full header name distinguishes those entries.
+        return find(supplierHeader(rows, 12)).ifEmpty { find(labeled) }
     }
 }

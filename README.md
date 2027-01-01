@@ -73,9 +73,10 @@ On wide tablet and unfolded displays, Orders, Bills, Advices and Buyers & Suppli
 and selected record side by side. Sync Settings shows Android's reported reasons for a pending
 background sync, separately from the result of the last sync.
 
-The bill camera uses night capture or a brightened preview when the camera supports it. Bill and
-advice photos can be selected in the embedded Android photo picker when it's available. Bill
-photos are discarded after reading, and advice attachments stay on the phone.
+The bill camera uses night capture or a brightened preview when supported, or you can choose a
+photo through Android's system photo picker. The bundled Latin text reader works offline, including
+on first use. Check the results before adding them to the bill. Bill photos are discarded after
+reading, and advice attachments stay on the phone.
 
 **Home-screen widget.** *OTA today* (light theme) shows today's open to-dos and reminders (ones left from
 earlier days marked *Overdue*), the number of orders not billed (Orders → *Pending*) and of bills with money

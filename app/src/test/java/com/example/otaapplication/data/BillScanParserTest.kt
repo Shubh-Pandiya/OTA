@@ -91,4 +91,35 @@ class BillScanParserTest {
         assertNull(BillScanParser.supplier(listOf("Shyam Garments", "Ram Textiles Indore"), catalog))
         assertNull(BillScanParser.supplier(listOf("Unknown Mills"), catalog))
     }
+
+    @Test
+    fun refusesUnlabeledLookalikesAndDoesNotTreatBuyerAsSupplier() {
+        val catalog = listOf("Fixture Weaves Ltd", "Fixture Weaves Pvt Ltd")
+        assertNull(BillScanParser.supplier(listOf("Fixture Weaves Surat"), catalog))
+        assertNull(BillScanParser.supplier(listOf("TAX INVOICE", "Billed To:", "Fixture Weaves Ltd"), catalog))
+        assertEquals("Fixture Weaves Ltd", BillScanParser.supplier(listOf("Fixture Weaves Ltd", "For Fixture Weaves"), catalog))
+    }
+
+    @Test
+    fun doesNotUseDispatchDatesOrASingleLearnedRateOnMixedInvoices() {
+        val profile = ScanProfile("fixture", bills = 1, gstPercents = mapOf("5" to 1))
+        val result = BillScanParser.parse(listOf(
+            "Invoice No: 1/26-27",
+            "LR Date: 20/06/2026",
+            "Due Date: 30/06/2026",
+            "Taxable Value  IGST %  IGST Amount",
+            "1,000.00  5.00  50.00",
+            "500.00  18.00  90.00"
+        ), today, profile)
+        assertEquals("1/26-27", result.billNo)
+        assertNull(result.date)
+        assertNull(result.gstPercent)
+    }
+
+    @Test
+    fun doesNotTreatTotalDiscountAsInvoiceAmount() {
+        val result = BillScanParser.parse(listOf("Total Discount: 280"), today)
+        assertEquals("280", result.discounts.single().amount)
+        assertNull(result.amount)
+    }
 }

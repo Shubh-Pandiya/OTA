@@ -19,7 +19,6 @@ object ScanLearning {
     )
 
     private val gstinRegex = Regex("""\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b""")
-    private val buyerLabel = Regex("""(?i)\b(bill(ed)?\s+to|buyer|consignee|ship(ped)?\s+to|party|sold\s+to|m/s\.?\s*$)""")
     private val notKeywords = setOf(
         "tax", "invoice", "original", "duplicate", "triplicate", "recipient", "transporter", "supplier", "copy", "gstin",
         "state", "code", "phone", "mobile", "email", "mail", "road", "street", "near", "opp", "india", "bill", "memo",
@@ -27,10 +26,10 @@ object ScanLearning {
     )
 
     /** The header of a bill: rows above the buyer's block (at most 8), where the supplier prints its name. */
-    private fun header(rows: List<String>): List<String> {
-        val end = rows.indexOfFirst { buyerLabel.containsMatchIn(it) }.let { if (it < 0) rows.size else it }
-        return rows.take(minOf(end, 8))
-    }
+    private fun header(rows: List<String>): List<String> = BillScanParser.supplierHeader(rows, 8)
+
+    private fun gstins(rows: List<String>): Set<String> =
+        rows.flatMap { row -> gstinRegex.findAll(row.uppercase()).map { it.value }.toList() }.toSet()
 
     private fun words(rows: List<String>): Set<String> =
         rows.flatMap { it.lowercase().split(Regex("""[^a-z]+""")) }.filter { it.length >= 4 && it !in notKeywords }.toSet()
@@ -41,8 +40,9 @@ object ScanLearning {
      */
     fun supplier(rows: List<String>, profiles: List<ScanProfile>): String? {
         val head = header(rows)
-        val gstins = head.flatMap { row -> gstinRegex.findAll(row.uppercase()).map { it.value }.toList() }.toSet()
-        profiles.filter { it.gstin != null && it.gstin in gstins }.map { it.supplier }.distinct().singleOrNull()?.let { return it }
+        val printedGstins = gstins(head)
+        val matches = profiles.filter { it.gstin in printedGstins }.map { it.supplier }.distinct()
+        if (matches.isNotEmpty()) return matches.singleOrNull()
         val seen = words(head)
         val scored = profiles.map { it to it.stableKeywords }.filter { it.second.size >= 2 }
             .map { (p, words) -> Triple(p, words.count { it in seen }, words.size) }
@@ -58,7 +58,7 @@ object ScanLearning {
      * with what the user saved ([confirmed]).
      */
     fun learn(profile: ScanProfile?, supplier: String, rows: List<String>, scan: BillScanParser.Result, confirmed: Confirmed): ScanProfile {
-        val clean = rows.map { it.replace('\t', ' ').trim() }.filter { it.isNotEmpty() }
+        val clean = rows.map { it.replace("\t", "  ").replace('\u00a0', ' ').trim() }.filter { it.isNotEmpty() }
         val p = profile ?: ScanProfile(supplier)
         val seen = misreads(clean, confirmed)
         val fixes = p.charFixes + seen
@@ -70,7 +70,7 @@ object ScanLearning {
         return p.copy(
             supplier = supplier,
             bills = p.bills + 1,
-            gstins = p.gstins.vote(head.firstNotNullOfOrNull { gstinRegex.find(it.uppercase())?.value }),
+            gstins = p.gstins.vote(gstins(head).singleOrNull()),
             keywords = words(head).take(12).fold(p.keywords) { v, w -> v.vote(w) },
             billNoLabels = p.billNoLabels.vote(billNo),
             dateLabels = p.dateLabels.vote(date?.first),

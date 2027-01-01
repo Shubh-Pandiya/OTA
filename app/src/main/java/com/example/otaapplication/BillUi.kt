@@ -2,6 +2,7 @@
 
 package com.example.otaapplication
 
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -1099,6 +1100,7 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = fal
             val result = withContext(Dispatchers.IO) {
                 runCatching { deps.orders.saveBill(billId, billNo, details, linked.map { it.id }) }.onSuccess { bill ->
                     if (scan != null) runCatching { BillScans.learn(context.applicationContext, scan, bill, savedSupplier, deps.catalog) }
+                        .onFailure { Log.w("BillScan", "Could not save scan learning (${it.javaClass.simpleName})") }
                 }
             }
             busy = false

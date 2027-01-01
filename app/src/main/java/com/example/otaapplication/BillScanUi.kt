@@ -2,7 +2,11 @@ package com.example.otaapplication
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -33,7 +37,6 @@ import com.example.otaapplication.cloud.CloudSync
 import com.example.otaapplication.ui.actionFeedback
 import com.example.otaapplication.ui.BillCamera
 import com.example.otaapplication.ui.rememberCameraPermission
-import com.example.otaapplication.ui.rememberLocalPhotoPicker
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillScanParser
 import com.example.otaapplication.data.BillScanParser.Field
@@ -49,6 +52,7 @@ import com.example.otaapplication.ui.theme.BillPendingContainer
 import com.example.otaapplication.ui.theme.OnBillPendingContainer
 import com.example.otaapplication.ui.theme.OnScanCheckContainer
 import com.example.otaapplication.ui.theme.ScanCheckContainer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -62,7 +66,8 @@ class BillScan(
     val result: BillScanParser.Result,
     val supplierName: String?,
     /** The supplier was recognised from what this phone learned (not by its catalog name): worth a check. */
-    val supplierFromLearning: Boolean
+    val supplierFromLearning: Boolean,
+    val learningAvailable: Boolean
 )
 
 /** What the user confirmed on the verify step; goes into the bill editor. */
@@ -80,12 +85,26 @@ object BillScans {
     /** Reads the rows into a [BillScan], using the supplier's learned profile when one fits. Off the main thread. */
     fun interpret(context: Context, rows: List<String>, catalog: CatalogRepository?, today: LocalDate = LocalDate.now()): BillScan {
         val suppliers = catalog?.list(PartyType.SUPPLIER).orEmpty()
-        val store = ScanProfileStore.get(context)
-        val byName = BillScanParser.supplier(rows, suppliers.map { it.name })
-        val learnedId = if (byName == null) ScanLearning.supplier(rows, store.forSuppliers(suppliers.associate { it.id to it.name })) else null
-        val supplier = byName?.let { n -> suppliers.firstOrNull { it.name == n } } ?: learnedId?.let { id -> suppliers.firstOrNull { it.id == id } }
-        val profile = supplier?.let { store.get(it.id)?.profile }?.takeUnless { it.isEmpty }
-        return BillScan(rows, BillScanParser.parse(rows, today, profile), supplier?.name, supplierFromLearning = byName == null && supplier != null)
+        var learningAvailable = true
+        fun <T> readProfile(load: (ScanProfileStore) -> T): T? = try {
+            load(ScanProfileStore.get(context))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("BillScan", "Could not load scan learning (${e.javaClass.simpleName})")
+            learningAvailable = false
+            null
+        }
+        val candidates = BillScanParser.supplierCandidates(rows, suppliers.map { it.name })
+        val byName = candidates.singleOrNull()
+        val learnedId = if (candidates.isEmpty() && suppliers.isNotEmpty()) {
+            readProfile { ScanLearning.supplier(rows, it.forSuppliers(suppliers.associate { it.id to it.name })) }
+        } else null
+        val supplier = byName?.let { n -> suppliers.singleOrNull { it.name == n } }
+            ?: learnedId?.let { id -> suppliers.singleOrNull { it.id == id } }
+        val profile = supplier?.let { entry -> readProfile { it.get(entry.id)?.profile } }?.takeUnless { it.isEmpty }
+        return BillScan(rows, BillScanParser.parse(rows, today, profile), supplier?.name,
+            supplierFromLearning = byName == null && supplier != null, learningAvailable = learningAvailable)
     }
 
     /**
@@ -95,7 +114,7 @@ object BillScans {
     fun learn(context: Context, scan: BillScan, bill: Bill, supplierName: String, catalog: CatalogRepository?) {
         val key = SearchText.partyKey(supplierName)
         if (key.isBlank()) return
-        val supplier = catalog?.list(PartyType.SUPPLIER)?.firstOrNull { SearchText.partyKey(it.name) == key } ?: return
+        val supplier = catalog?.list(PartyType.SUPPLIER)?.singleOrNull { SearchText.partyKey(it.name) == key } ?: return
         val confirmed = ScanLearning.Confirmed(bill.billNo, bill.billDate, bill.items, bill.gstPercent, bill.amount)
         ScanProfileStore.get(context).update(supplier.id) { ScanLearning.learn(it, supplier.id, scan.rows, scan.result, confirmed) }
         CloudSync.get(context).requestSync()
@@ -119,26 +138,35 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
         reading = true
         scope.launch {
             val outcome = try {
-                withContext(Dispatchers.Default) { BillScanner.read(context, uri) }
+                BillScanner.read(context, uri)
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { photo?.delete() }
             }
             val scan = (outcome as? BillScanner.Outcome.Read)?.let { read ->
-                withContext(Dispatchers.IO) { runCatching { BillScans.interpret(context, read.rows, catalog) }.getOrNull() }
+                withContext(Dispatchers.IO) {
+                    try {
+                        BillScans.interpret(context, read.rows, catalog)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("BillScan", "Could not interpret scanned rows (${e.javaClass.simpleName})")
+                        null
+                    }
+                }
             }
             reading = false
             when {
-                outcome is BillScanner.Outcome.ModelUnavailable -> Toast.makeText(
-                    context, "The bill reader is still being set up by Google Play services. Try again in a minute, or type the bill in.", Toast.LENGTH_LONG
-                ).show()
-                scan == null -> Toast.makeText(context, "Could not read that picture. Type the bill in instead.", Toast.LENGTH_LONG).show()
-                scan.result.isEmpty -> Toast.makeText(context, "No bill details found in that picture. Try a clearer, straight photo.", Toast.LENGTH_LONG).show()
+                outcome == BillScanner.Outcome.NoText -> Toast.makeText(context, "No text found. Try a sharper photo in good light.", Toast.LENGTH_LONG).show()
+                outcome == BillScanner.Outcome.Failed -> Toast.makeText(context, "Could not scan that photo. Retake it or choose a different picture.", Toast.LENGTH_LONG).show()
+                scan == null -> Toast.makeText(context, "Read the photo, but could not process the bill details. Enter them manually.", Toast.LENGTH_LONG).show()
+                scan.result.isEmpty && scan.supplierName == null -> Toast.makeText(context, "Read text, but found no bill details. Try a clearer photo of the whole bill.", Toast.LENGTH_LONG).show()
                 else -> { view.actionFeedback(); onScanned(scan) }
             }
         }
     }
 
-    val gallery = rememberLocalPhotoPicker { read(it, null) }
+    // Use the system picker so closing an embedded picker session cannot revoke the URI mid-read.
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { read(it, null) }
     val takePhoto = rememberCameraPermission { cameraVisible = true }
     if (cameraVisible) {
         BillCamera(onDismiss = { cameraVisible = false }) { file ->
@@ -185,6 +213,7 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = takePhoto,
+                            enabled = !reading,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -193,7 +222,8 @@ fun ScanBillCard(catalog: CatalogRepository?, openCamera: Boolean = false, onSca
                             Text("Camera")
                         }
                         OutlinedButton(
-                            onClick = gallery,
+                            onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            enabled = !reading,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -270,6 +300,7 @@ fun VerifyScanDialog(scan: BillScan, catalog: CatalogRepository?, onDismiss: () 
                     Spacer(Modifier.width(8.dp))
                     Text(
                         when {
+                            !scan.learningAvailable -> "Saved scan learning is unavailable. Check the details read from this photo."
                             r.learnedFrom == 1 -> "Learned from 1 bill of this supplier"
                             r.learnedFrom > 1 -> "Learned from ${r.learnedFrom} bills of this supplier"
                             else -> "Nothing learned for this supplier yet: your corrections teach the next scan"

@@ -1058,7 +1058,7 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
                             proofScan = AdviceProofParser.read(result.rows)
                             proofMessage = if (proofScan == null) "Could not identify a payment mode. Enter the details manually." else null
                         }
-                        BillScanner.Outcome.ModelUnavailable -> proofMessage = "Text recognition is unavailable. Enter the details manually."
+                        BillScanner.Outcome.NoText -> proofMessage = "No text found in this picture. Try a clearer photo or enter the details manually."
                         BillScanner.Outcome.Failed -> proofMessage = "Could not scan this picture. Enter the details manually."
                     }
                 }

@@ -134,10 +134,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Bill scan: Play services downloads the on-device text model at install, not at first scan. -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr" />
     </application>
 
 </manifest>
