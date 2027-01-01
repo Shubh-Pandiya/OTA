@@ -283,14 +283,14 @@ private fun LazyListScope.partyRecords(
     }
     items(shown.bills, key = { "b" + it.bill.id }) { entry ->
         val item = BillListItem(entry.bill, entry.item.buyer, entry.item.supplier)
-        BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier.animateItem())
+        BillCard(item, onClick = { onOpenBill(entry.bill.id) }, modifier = Modifier)
     }
     items(shown.orders, key = { "o" + it.order.id }) { entry ->
         val partyLabel = shown.partyLabel(entry.order.buyer, entry.order.supplier, entry.other)
-        OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier.animateItem())
+        OrderRow(entry, partyLabel, onClick = { onOpenOrder(entry.order.id) }, modifier = Modifier)
     }
     items(shown.advices, key = { "a" + it.advice.id }) { entry ->
-        data.advices[entry.advice.id]?.let { AdviceCard(it, onClick = { onOpenAdvice(entry.advice.id) }, modifier = Modifier.animateItem()) }
+        data.advices[entry.advice.id]?.let { AdviceCard(it, onClick = { onOpenAdvice(entry.advice.id) }, modifier = Modifier) }
     }
     item(key = "note") {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
