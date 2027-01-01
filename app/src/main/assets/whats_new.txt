@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.38
+- Bill scanning works offline on first use. The camera falls back to standard mode if night mode cannot start.
+- Scanning reads more GST invoice layouts, including item discounts and split tax columns. You still check the details before they fill the bill.
+
 2.0.37
 - Switching between Orders, Bills and Advices on buyer and supplier pages no longer jumps down the list. The tabs stay pinned once you scroll past the summary.
 
