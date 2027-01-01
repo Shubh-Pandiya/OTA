@@ -1,6 +1,9 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.37
+- Switching between Orders, Bills and Advices on buyer and supplier pages no longer jumps down the list. The tabs stay pinned once you scroll past the summary.
+
 2.0.36
 - Festival outfits on the cat are now brighter and easier to spot.
 
