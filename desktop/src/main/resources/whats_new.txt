@@ -1,6 +1,9 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.5
+- Switching between Orders, Bills and Advices on buyer and supplier pages no longer jumps down the list. The tabs stay pinned once you scroll past the summary.
+
 1.18.4
 - Settled orders now leave the cloud only after every phone has synced them, and 7 days after this laptop first archived them.
 - If a payment or edit arrives for a bill already removed from the cloud, the laptop puts its whole group back so every phone shows the right balance.
