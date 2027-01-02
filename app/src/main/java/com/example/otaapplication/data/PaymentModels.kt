@@ -99,19 +99,49 @@ data class LineAmounts(
     val rateDiff: Double? = null,
     /** Claim / defect deduction: what the buyer cut for defective goods, with [claimNote] as the reason. */
     val claim: Double? = null,
-    val claimNote: String = ""
+    val claimNote: String = "",
+    /** Any other adjustment, e.g. settling an older bill's short payment, with [otherNote] as the remark. */
+    val other: Double? = null,
+    val otherNote: String = ""
 ) {
-    /** Paid + cash discount + goods return + rate difference + claim: what comes off the bill's balance. */
+    /** Paid + cash discount + goods return + rate difference + claim + others: what comes off the bill's balance. */
     val settled: Double
-        get() = PaymentMath.round2(paid + (cdAmount ?: 0.0) + (goodsReturn ?: 0.0) + (rateDiff ?: 0.0) + (claim ?: 0.0))
+        get() = PaymentMath.round2(paid + (cdAmount ?: 0.0) + (goodsReturn ?: 0.0) + (rateDiff ?: 0.0) + (claim ?: 0.0) + (other ?: 0.0))
+
+    companion object {
+        /** Longest "Others" remark the cloud accepts. */
+        const val OTHER_NOTE_MAX = 200
+
+        /** Remark suggested when a buyer settles an older bill's short payment on a later advice. */
+        const val OLDER_BILL_NOTE = "Older bill settlement"
+
+        /**
+         * What a bill newly added to an advice settles. An older bill already part-settled on
+         * earlier advices gets its remaining balance as Others with [OLDER_BILL_NOTE] (its cash
+         * discount was taken the first time); any other bill is paid in full less its agreed CD.
+         */
+        fun suggested(pair: PairBill): LineAmounts {
+            val bill = pair.bill
+            val due = pair.balanceBefore
+            if (pair.olderBill && due != null && due > 0.004) return LineAmounts(other = due, otherNote = OLDER_BILL_NOTE)
+            val cd = bill.cdAmount ?: PaymentMath.percentOf(bill.amount, bill.cdPercent)
+            val paid = due?.let { PaymentMath.round2(it - (cd ?: 0.0)) }?.takeIf { it > 0 }
+            return LineAmounts(paid = paid ?: 0.0, cdPercent = bill.cdPercent, cdAmount = cd)
+        }
+    }
 }
 
 /** A bill on a payment advice, with the bill's own details for display and the PDF. */
 data class AdviceLine(
     val id: String,
     val bill: Bill,
-    val amounts: LineAmounts
-)
+    val amounts: LineAmounts,
+    /** What advices dated before this one already settled on the bill (0 for a bill paid here first). */
+    val earlier: Double = 0.0
+) {
+    /** A bill short-paid before and (partly) settled now: the advice PDF lists it under "Older bills settled". */
+    val olderBill: Boolean get() = earlier > 0.004
+}
 
 data class PaymentAdvice(
     val id: String,
@@ -139,9 +169,10 @@ data class AdviceTotals(
     val cashDiscount: Double,
     val goodsReturn: Double,
     val rateDiff: Double,
-    val claim: Double = 0.0
+    val claim: Double = 0.0,
+    val other: Double = 0.0
 ) {
-    val settled: Double get() = PaymentMath.round2(paid + cashDiscount + goodsReturn + rateDiff + claim)
+    val settled: Double get() = PaymentMath.round2(paid + cashDiscount + goodsReturn + rateDiff + claim + other)
 
     companion object {
         fun of(lines: List<LineAmounts>) = AdviceTotals(
@@ -149,7 +180,8 @@ data class AdviceTotals(
             cashDiscount = PaymentMath.round2(lines.sumOf { it.cdAmount ?: 0.0 }),
             goodsReturn = PaymentMath.round2(lines.sumOf { it.goodsReturn ?: 0.0 }),
             rateDiff = PaymentMath.round2(lines.sumOf { it.rateDiff ?: 0.0 }),
-            claim = PaymentMath.round2(lines.sumOf { it.claim ?: 0.0 })
+            claim = PaymentMath.round2(lines.sumOf { it.claim ?: 0.0 }),
+            other = PaymentMath.round2(lines.sumOf { it.other ?: 0.0 })
         )
     }
 }
@@ -202,6 +234,9 @@ data class PairBill(
 
     /** Unknown amount, or something still due before this advice. */
     val due: Boolean get() = balanceBefore.let { it == null || it > 0.004 }
+
+    /** Already part-settled by other advices, e.g. a short payment now being made good. */
+    val olderBill: Boolean get() = settledElsewhere > 0.004
 }
 
 /** An advice that pays (part of) a bill, as listed on the bill. */

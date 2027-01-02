@@ -51,9 +51,9 @@ internal object SearchRecords {
         return document(
             SearchKind.ADVICE, id, AdviceNumber.display(number).ifBlank { "Pending number" }, buyer, supplier, date,
             listOf(AdviceNumber.searchTerms(number), reference, PaymentMode.parse(mode).label, remarks) +
-                lines.map { it.amounts.claimNote } + linked.flatMap { it.fields },
+                lines.flatMap { listOf(it.amounts.claimNote, it.amounts.otherNote) } + linked.flatMap { it.fields },
             listOf(balance) + (if (lines.isEmpty()) emptyList() else listOf(totals.paid, totals.settled)) +
-                lines.flatMap { (_, a) -> listOf(a.paid, a.cdAmount, a.goodsReturn, a.rateDiff, a.claim, a.settled) } +
+                lines.flatMap { (_, a) -> listOf(a.paid, a.cdAmount, a.goodsReturn, a.rateDiff, a.claim, a.other, a.settled) } +
                 linked.flatMap { it.amounts }
         )
     }
@@ -90,7 +90,7 @@ internal class SearchSql(private val live: (String) -> String, balanceColumn: St
     val bills = """select b.id, b.bill_no, b.bill_date, b.buyer, b.supplier, b.lr_no, b.transport,
         b.local_remark, b.items, b.amount, b.cd_amount from bills b where ${live("b")}
         order by case when b.bill_date is null then 1 else 0 end, b.bill_date desc, b.id"""
-    val lines = """select l.advice_id, l.bill_id, l.paid, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note
+    val lines = """select l.advice_id, l.bill_id, l.paid, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note, l.other, l.other_note
     from advice_lines l join bills b on b.id = l.bill_id where ${live("l")} and ${live("b")}"""
     val advices = """select a.id, a.advice_no, a.pay_date, a.buyer, a.supplier, a.reference, a.mode,
         a.remarks, a.$balanceColumn from payment_advices a where ${live("a")}

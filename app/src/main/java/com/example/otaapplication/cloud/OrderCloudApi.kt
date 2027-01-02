@@ -179,7 +179,7 @@ class OrderTable<T>(
 
         val ADVICE_LINES = OrderTable<AdviceLineValue>(
             name = "advice_lines",
-            columns = "id,advice_id,bill_id,paid,cd_percent,cd_amount,goods_return,rate_diff,claim,claim_note,deleted,updated_at,client_updated_at,rev",
+            columns = "id,advice_id,bill_id,paid,cd_percent,cd_amount,goods_return,rate_diff,claim,claim_note,other,other_note,deleted,updated_at,client_updated_at,rev",
             toJson = { row ->
                 val a = row.value.amounts
                 JSONObject()
@@ -193,6 +193,8 @@ class OrderTable<T>(
                     .put("rate_diff", a.rateDiff ?: JSONObject.NULL)
                     .put("claim", a.claim ?: JSONObject.NULL)
                     .put("claim_note", a.claimNote)
+                    .put("other", a.other ?: JSONObject.NULL)
+                    .put("other_note", a.otherNote)
                     .put("deleted", row.deleted)
                     .put("client_updated_at", row.updatedAt)
             },
@@ -207,7 +209,9 @@ class OrderTable<T>(
                         goodsReturn = json.number("goods_return"),
                         rateDiff = json.number("rate_diff"),
                         claim = json.number("claim"),
-                        claimNote = json.text("claim_note")
+                        claimNote = json.text("claim_note"),
+                        other = json.number("other"),
+                        otherNote = json.text("other_note")
                     )
                 ))
             }

@@ -8,6 +8,7 @@ import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.font.PDType0Font
 import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject
+import org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory
 import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import org.apache.pdfbox.util.Matrix
 import java.awt.Color
@@ -181,6 +182,22 @@ class PdfKit private constructor(private val doc: PDDocument) : AutoCloseable {
         sb.append("f\n")
         form.contentStream.createOutputStream(COSName.FLATE_DECODE).use { it.write(sb.toString().toByteArray(Charsets.US_ASCII)) }
         return form
+    }
+
+    /**
+     * A page showing one JPEG (kept as it is, not re-encoded) fitted under a caption line, like the
+     * phone's attachment pages.
+     */
+    fun imagePage(jpeg: ByteArray, caption: String) {
+        val image = JPEGFactory.createFromByteArray(doc, jpeg)
+        newPage()
+        text(caption, 40f, 51f, 11f)
+        val boxW = PAGE_W - 80f
+        val boxH = PAGE_H - 120f
+        val scale = minOf(boxW / image.width, boxH / image.height)
+        val w = image.width * scale
+        val h = image.height * scale
+        out.drawImage(image, 40f + (boxW - w) / 2, fy(70f + h), w, h)
     }
 
     fun save(file: File) {

@@ -91,7 +91,8 @@ internal fun seedForUpgrade(db: Db) {
 private val NEWER_COLUMNS = listOf(Triple("bills", "gst_percent", "numeric"), Triple("bills", "discounts", "jsonb"), Triple("bills", "local_remark", "text")) +
     listOf("orders", "bills", "order_bills", "payment_advices", "advice_lines").map { Triple(it, "cloud_rev", "bigint not null default 0") } +
     listOf(Triple("pending_deletions", "base_rev", "bigint not null default -1"), Triple("pending_deletions", "root_tbl", "text"),
-        Triple("pending_deletions", "root_id", "uuid"), Triple("payment_advices", "cheque_details", "jsonb"))
+        Triple("pending_deletions", "root_id", "uuid"), Triple("payment_advices", "cheque_details", "jsonb"),
+        Triple("advice_lines", "other", "numeric"), Triple("advice_lines", "other_note", "text"), Triple("payment_advices", "images", "text"))
 
 private fun hasTable(db: Db, table: String): Boolean = db.read { c ->
     c.one("select count(*) from information_schema.tables where table_schema = 'public' and table_name = ?", table) { it.getInt(1) }!! > 0

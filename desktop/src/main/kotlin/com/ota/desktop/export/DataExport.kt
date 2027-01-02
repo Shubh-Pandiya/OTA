@@ -83,28 +83,28 @@ class DataExport(
         return SheetTable(
             "Payment advices",
             listOf("Advice no", "Pay date", "Staff", "Paid by (buyer)", "Paid to (supplier)", "Mode", "Reference", "Paid", "Cash discount",
-                "Goods return", "Rate difference", "Claim / defect", "Total adjusted", "Balance", "Dr/Cr", "Bills", "Remarks"),
+                "Goods return", "Rate difference", "Claim / defect", "Others", "Total adjusted", "Balance", "Dr/Cr", "Bills", "Remarks"),
             rows.map { a ->
                 val l = byAdvice[a.id].orEmpty()
                 val full = details[a.id]
                 listOf(
                     AdviceNumber.display(a.adviceNo), a.payDate, Analytics.staffOfAdvice(a.adviceNo), SearchText.firstLine(a.buyer), SearchText.firstLine(a.supplier),
-                    a.mode.label, a.reference, a.paid, l.sumOf { it.cd }, l.sumOf { it.goodsReturn }, l.sumOf { it.rateDiff }, l.sumOf { it.claim }, l.sumOf { it.settled },
+                    a.mode.label, a.reference, a.paid, l.sumOf { it.cd }, l.sumOf { it.goodsReturn }, l.sumOf { it.rateDiff }, l.sumOf { it.claim }, l.sumOf { it.other }, l.sumOf { it.settled },
                     full?.balanceAmount, full?.balanceSide?.label, a.billNos.joinToString(", "), full?.remarks.orEmpty()
                 )
             },
-            moneyColumns = setOf(7, 8, 9, 10, 11, 12, 13)
+            moneyColumns = setOf(7, 8, 9, 10, 11, 12, 13, 14)
         )
     }
 
     fun lines(rows: List<PaymentLine>) = SheetTable(
         "Advice lines",
-        listOf("Advice no", "Pay date", "Paid by (buyer)", "Paid to (supplier)", "Bill no", "Bill date", "Bill amount", "Paid", "C.D. %", "C.D. amount", "Goods return", "Rate difference", "Claim / defect", "Claim reason", "Total"),
+        listOf("Advice no", "Pay date", "Paid by (buyer)", "Paid to (supplier)", "Bill no", "Bill date", "Bill amount", "Paid", "C.D. %", "C.D. amount", "Goods return", "Rate difference", "Claim / defect", "Claim reason", "Others", "Others remark", "Total"),
         rows.map {
             listOf(AdviceNumber.display(it.adviceNo), it.payDate, SearchText.firstLine(it.buyer), SearchText.firstLine(it.supplier), it.billNo, it.billDate, it.billAmount,
-                it.paid, it.cdPercent, it.cd, it.goodsReturn, it.rateDiff, it.claim, it.claimNote, it.settled)
+                it.paid, it.cdPercent, it.cd, it.goodsReturn, it.rateDiff, it.claim, it.claimNote, it.other, it.otherNote, it.settled)
         },
-        moneyColumns = setOf(6, 7, 9, 10, 11, 12, 14)
+        moneyColumns = setOf(6, 7, 9, 10, 11, 12, 14, 16)
     )
 
     fun parties(type: PartyType, rows: List<Party>) = SheetTable(

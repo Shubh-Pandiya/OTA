@@ -64,10 +64,17 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         addBillNumberKey(db)
         addEditRevisions(db)
         addChequeDetails(db)
+        addAdviceOthers(db)
     }
 
     private fun addChequeDetails(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE payment_advices ADD COLUMN cheque_details TEXT")
+    }
+
+    /** v15: the "Others" adjustment on advice lines and its remark (e.g. "Older bill settlement"). */
+    private fun addAdviceOthers(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE advice_lines ADD COLUMN other REAL")
+        db.execSQL("ALTER TABLE advice_lines ADD COLUMN other_note TEXT NOT NULL DEFAULT ''")
     }
 
     /** Orders index, bills and their links (as of v4; later versions add columns). */
@@ -291,6 +298,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
         if (oldVersion < 12) addBillNumberKey(db)
         if (oldVersion < 13) addEditRevisions(db)
         if (oldVersion < 14) addChequeDetails(db)
+        if (oldVersion < 15) addAdviceOthers(db)
     }
 
     /**
@@ -351,7 +359,7 @@ class OtaDatabase(context: Context, name: String? = DB_NAME) :
 
     companion object {
         const val DB_NAME = "ota_local.db"
-        const val VERSION = 14
+        const val VERSION = 15
         val BANK_COLUMN_NAMES = listOf(
             "bank_account_name", "bank_name", "bank_account_no", "bank_ifsc", "bank_branch", "bank_upi"
         )

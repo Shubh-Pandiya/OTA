@@ -88,6 +88,8 @@ class PaymentRepository(
                     put("rate_diff", amounts.rateDiff?.let(PaymentMath::round2))
                     put("claim", amounts.claim?.let(PaymentMath::round2))
                     put("claim_note", amounts.claimNote.trim())
+                    put("other", amounts.other?.let(PaymentMath::round2))
+                    put("other_note", amounts.otherNote.trim().take(LineAmounts.OTHER_NOTE_MAX))
                     put("updated_at", now); put("is_deleted", 0); put("sync_pending", 1)
                 }
                 if (db.update("advice_lines", line, "id = ?", arrayOf(lineId)) == 0) {
@@ -137,14 +139,14 @@ class PaymentRepository(
         val db = helper.readableDatabase
         val lines = db.rawQuery(
             """
-            SELECT ${BillSql.COLUMNS}, l.id, $LINE_AMOUNTS
+            SELECT ${BillSql.COLUMNS}, l.id, $LINE_AMOUNTS, ${BillSql.EARLIER_SETTLED}
             FROM advice_lines l JOIN bills b ON b.id = l.bill_id
             WHERE l.advice_id = ? AND l.is_deleted = 0
             ORDER BY b.bill_date IS NULL, b.bill_date, b.bill_no
             """.trimIndent(),
             arrayOf(adviceId)
         ).use { c ->
-            buildList { while (c.moveToNext()) add(AdviceLine(c.getString(BillSql.COUNT), c.toBill(), c.lineAmounts(BillSql.COUNT + 1))) }
+            buildList { while (c.moveToNext()) add(AdviceLine(c.getString(BillSql.COUNT), c.toBill(), c.lineAmounts(BillSql.COUNT + 1), PaymentMath.round2(c.getDouble(BillSql.COUNT + 10)))) }
         }
         return db.rawQuery(
             "SELECT advice_no, pay_date, buyer, supplier, mode, reference, balance_amount, balance_side, remarks, images, cheque_details FROM payment_advices WHERE id = ? AND is_deleted = 0",
@@ -176,10 +178,10 @@ class PaymentRepository(
         for (token in SearchText.tokens(text)) {
             where.append(
                 """ AND (a.search_text LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM advice_lines sl JOIN bills sb ON sb.id = sl.bill_id
-                    WHERE sl.advice_id = a.id AND sl.is_deleted = 0 AND (lower(sb.bill_no) LIKE ? ESCAPE '\' OR lower(sl.claim_note) LIKE ? ESCAPE '\')))"""
+                    WHERE sl.advice_id = a.id AND sl.is_deleted = 0 AND (lower(sb.bill_no) LIKE ? ESCAPE '\' OR lower(sl.claim_note) LIKE ? ESCAPE '\' OR lower(sl.other_note) LIKE ? ESCAPE '\')))"""
             )
             val pattern = SearchText.containsPattern(token)
-            repeat(3) { args += pattern }
+            repeat(4) { args += pattern }
         }
         return helper.readableDatabase.rawQuery(
             """
@@ -486,7 +488,7 @@ class PaymentRepository(
         ).use { c ->
             buildList {
                 while (c.moveToNext()) add(PendingRow(
-                    c.getString(0), AdviceLineValue(c.getString(1), c.getString(2), c.lineAmounts(3)), c.getInt(10) != 0, c.getLong(11), c.getLong(12)
+                    c.getString(0), AdviceLineValue(c.getString(1), c.getString(2), c.lineAmounts(3)), c.getInt(12) != 0, c.getLong(13), c.getLong(14)
                 ))
             }
         }
@@ -552,6 +554,7 @@ class PaymentRepository(
                     put("paid", a.paid); put("cd_percent", a.cdPercent); put("cd_amount", a.cdAmount)
                     put("goods_return", a.goodsReturn); put("rate_diff", a.rateDiff)
                     put("claim", a.claim); put("claim_note", a.claimNote)
+                    put("other", a.other); put("other_note", a.otherNote)
                     put("updated_at", row.clientUpdatedAt); put("is_deleted", 0); put("sync_pending", 0)
                 }
                 if (db.update(LINES, values, "id = ?", arrayOf(row.id)) == 0) {
@@ -617,7 +620,9 @@ class PaymentRepository(
         goodsReturn = doubleOrNull(start + 3),
         rateDiff = doubleOrNull(start + 4),
         claim = doubleOrNull(start + 5),
-        claimNote = stringOrNull(start + 6).orEmpty()
+        claimNote = stringOrNull(start + 6).orEmpty(),
+        other = doubleOrNull(start + 7),
+        otherNote = stringOrNull(start + 8).orEmpty()
     )
 
     companion object {
@@ -625,7 +630,7 @@ class PaymentRepository(
         const val LINES = "advice_lines"
 
         /** Line amount columns read by [lineAmounts]; the line table must be aliased `l`. */
-        private const val LINE_AMOUNTS = "l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note"
+        private const val LINE_AMOUNTS = "l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note, l.other, l.other_note"
         private const val SEPARATOR = "\u001f"
 
         /** Advice numbers are picked and saved under this lock (see AdviceNumberAllocator). */

@@ -49,9 +49,10 @@ data class PaymentLine(
     val adviceId: String, val adviceNo: String, val payDate: LocalDate?, val buyer: String, val supplier: String,
     val mode: String, val reference: String, val billNo: String, val billDate: LocalDate?, val billAmount: Double?,
     val paid: Double, val cdPercent: Double?, val cd: Double, val goodsReturn: Double, val rateDiff: Double,
-    val claim: Double = 0.0, val claimNote: String = ""
+    val claim: Double = 0.0, val claimNote: String = "",
+    val other: Double = 0.0, val otherNote: String = ""
 ) {
-    val settled: Double get() = PaymentMath.round2(paid + cd + goodsReturn + rateDiff + claim)
+    val settled: Double get() = PaymentMath.round2(paid + cd + goodsReturn + rateDiff + claim + other)
 }
 
 data class Dashboard(
@@ -67,6 +68,7 @@ data class Dashboard(
     val goodsReturn: Double,
     val rateDiff: Double,
     val claim: Double,
+    val other: Double = 0.0,
     val pendingBills: Int,
     /** "Day", "Week" or "Month": the bucket size of the time series. */
     val period: String,
@@ -79,7 +81,7 @@ data class Dashboard(
     val status: List<StatusStat>,
     val staff: List<StaffStat>
 ) {
-    val adjustments: List<Point> get() = listOf(Point("Cash discount", cashDiscount), Point("Goods return", goodsReturn), Point("Rate difference", rateDiff), Point("Claim / defect", claim))
+    val adjustments: List<Point> get() = listOf(Point("Cash discount", cashDiscount), Point("Goods return", goodsReturn), Point("Rate difference", rateDiff), Point("Claim / defect", claim), Point("Others", other))
 
     /** Every chart's numbers as sheets, for "Export dashboard". */
     fun tables(): List<SheetTable> = listOf(
@@ -90,7 +92,8 @@ data class Dashboard(
                 listOf("Orders", orderCount), listOf("Order items", itemCount), listOf("Orders without bill", pendingBills),
                 listOf("Bills", billCount), listOf("Billed amount", billed), listOf("Outstanding", outstanding),
                 listOf("Payment advices", adviceCount), listOf("Paid", paid),
-                listOf("Cash discount", cashDiscount), listOf("Goods return", goodsReturn), listOf("Rate difference", rateDiff), listOf("Claim / defect", claim)
+                listOf("Cash discount", cashDiscount), listOf("Goods return", goodsReturn), listOf("Rate difference", rateDiff), listOf("Claim / defect", claim),
+                listOf("Others", other)
             )
         ),
         SheetTable("Orders over time", listOf(period, "Orders"), ordersOverTime.map { listOf(it.label, it.value.toInt()) }),
@@ -172,7 +175,7 @@ class Analytics(private val db: Db, private val orders: OrderStore, private val 
         c.query(
             """select a.id as advice_id, a.advice_no, a.pay_date, a.buyer, a.supplier, a.mode, a.reference,
                       b.bill_no, b.bill_date, b.amount, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff,
-                      l.claim, l.claim_note
+                      l.claim, l.claim_note, l.other, l.other_note
                from advice_lines l join payment_advices a on a.id = l.advice_id join bills b on b.id = l.bill_id
                where not l.deleted and not a.deleted and not b.deleted
                order by a.pay_date nulls last, a.advice_no, b.bill_no"""
@@ -181,7 +184,7 @@ class Analytics(private val db: Db, private val orders: OrderStore, private val 
                 it.id("advice_id"), it.str("advice_no"), it.date("pay_date"), it.str("buyer"), it.str("supplier"), it.str("mode"),
                 it.str("reference"), it.str("bill_no"), it.date("bill_date"), it.dbl("amount"), it.dbl("paid") ?: 0.0,
                 it.dbl("cd_percent"), it.dbl("cd_amount") ?: 0.0, it.dbl("goods_return") ?: 0.0, it.dbl("rate_diff") ?: 0.0,
-                it.dbl("claim") ?: 0.0, it.str("claim_note").orEmpty()
+                it.dbl("claim") ?: 0.0, it.str("claim_note").orEmpty(), it.dbl("other") ?: 0.0, it.str("other_note").orEmpty()
             )
         }
     }
@@ -281,6 +284,7 @@ class Analytics(private val db: Db, private val orders: OrderStore, private val 
             goodsReturn = PaymentMath.round2(lines.sumOf { it.goodsReturn }),
             rateDiff = PaymentMath.round2(lines.sumOf { it.rateDiff }),
             claim = PaymentMath.round2(lines.sumOf { it.claim }),
+            other = PaymentMath.round2(lines.sumOf { it.other }),
             pendingBills = orderRows.count { it.billNos.isEmpty() },
             period = period,
             ordersOverTime = buckets.map { Point(it, (ordersOverTime[it] ?: 0).toDouble()) },

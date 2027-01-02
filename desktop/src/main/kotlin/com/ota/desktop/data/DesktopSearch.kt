@@ -38,7 +38,8 @@ internal class DesktopSearch(private val db: Db) {
             val lines = c.query(sql.lines) { r ->
                 r.id("advice_id") to SearchAdviceLine(r.id("bill_id"), LineAmounts(
                     paid = r.getDouble("paid"), cdAmount = r.dbl("cd_amount"), goodsReturn = r.dbl("goods_return"),
-                    rateDiff = r.dbl("rate_diff"), claim = r.dbl("claim"), claimNote = r.str("claim_note")
+                    rateDiff = r.dbl("rate_diff"), claim = r.dbl("claim"), claimNote = r.str("claim_note"),
+                    other = r.dbl("other"), otherNote = r.str("other_note")
                 ))
             }.groupBy({ it.first }, { it.second })
             val advices = c.query(sql.advices) { r ->

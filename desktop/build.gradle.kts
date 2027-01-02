@@ -327,6 +327,8 @@ val generateIcons by tasks.registering(JavaExec::class) {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "1g"
+    // Keeps laptop-only files the stores write (advice images) out of the real app data folder.
+    systemProperty("ota.home", layout.buildDirectory.dir("test-home").get().asFile.absolutePath)
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

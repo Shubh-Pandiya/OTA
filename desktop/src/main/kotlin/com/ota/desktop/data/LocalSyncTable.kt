@@ -215,23 +215,24 @@ class LocalSyncTable<T>(
 
         val ADVICE_LINES = LocalSyncTable(
             OrderTable.ADVICE_LINES, "advice_lines",
-            listOf("advice_id", "bill_id", "paid", "cd_percent", "cd_amount", "goods_return", "rate_diff", "claim", "claim_note"),
+            listOf("advice_id", "bill_id", "paid", "cd_percent", "cd_amount", "goods_return", "rate_diff", "claim", "claim_note", "other", "other_note"),
             { l ->
                 val a = l.amounts
                 listOf(
                     java.util.UUID.fromString(l.adviceId), java.util.UUID.fromString(l.billId), a.paid, a.cdPercent, a.cdAmount, a.goodsReturn, a.rateDiff,
-                    a.claim, a.claimNote
+                    a.claim, a.claimNote, a.other, a.otherNote
                 )
             },
-            "advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note",
+            "advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note, other, other_note",
             { rs -> AdviceLineValue(rs.id("advice_id"), rs.id("bill_id"), lineAmounts(rs)) },
             // Lines wait until their advice has its number (and so can upload first).
             pushable = "advice_id in (select id from payment_advices where advice_no <> '')"
         )
 
-        /** Amounts of an advice line read from `paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note`. */
+        /** Amounts of an advice line read from `paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note, other, other_note`. */
         fun lineAmounts(rs: ResultSet, cdPercent: String = "cd_percent", cdAmount: String = "cd_amount") = LineAmounts(
-            rs.dbl("paid") ?: 0.0, rs.dbl(cdPercent), rs.dbl(cdAmount), rs.dbl("goods_return"), rs.dbl("rate_diff"), rs.dbl("claim"), rs.str("claim_note")
+            rs.dbl("paid") ?: 0.0, rs.dbl(cdPercent), rs.dbl(cdAmount), rs.dbl("goods_return"), rs.dbl("rate_diff"), rs.dbl("claim"), rs.str("claim_note"),
+            rs.dbl("other"), rs.str("other_note")
         )
 
         /** Push order: parents before the rows that point at them. */

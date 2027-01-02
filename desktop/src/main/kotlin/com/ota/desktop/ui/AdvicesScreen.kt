@@ -1,5 +1,6 @@
 package com.ota.desktop.ui
 
+import com.ota.desktop.data.AdviceImages
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -224,6 +225,13 @@ private fun AdviceDetail(id: String, onEdit: () -> Unit, onDeleted: () -> Unit) 
                 LabelValue(label, value)
             }
             if (a.remarks.isNotBlank()) LabelValue("Remarks", a.remarks)
+            if (a.images.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text("Cheque / payment images", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                val shown = remember(a.id, a.images) { mutableStateListOf<String>().apply { addAll(a.images) } }
+                AdviceImagesStrip(a.id, shown, editable = false)
+            }
             Spacer(Modifier.height(12.dp))
             Text("Bills", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(4.dp))
@@ -234,7 +242,8 @@ private fun AdviceDetail(id: String, onEdit: () -> Unit, onDeleted: () -> Unit) 
                         l.amounts.cdAmount?.takeIf { it != 0.0 }?.let { "C.D. ${moneyFull(it)}" },
                         l.amounts.goodsReturn?.takeIf { it != 0.0 }?.let { "G.R. ${moneyFull(it)}" },
                         l.amounts.rateDiff?.takeIf { it != 0.0 }?.let { "R.D. ${moneyFull(it)}" },
-                        l.amounts.claim?.takeIf { it != 0.0 }?.let { "Claim ${moneyFull(it)}" + l.amounts.claimNote.trim().let { n -> if (n.isEmpty()) "" else " ($n)" } }
+                        l.amounts.claim?.takeIf { it != 0.0 }?.let { "Claim ${moneyFull(it)}" + l.amounts.claimNote.trim().let { n -> if (n.isEmpty()) "" else " ($n)" } },
+                        l.amounts.other?.takeIf { it != 0.0 }?.let { "Others ${moneyFull(it)}" + l.amounts.otherNote.trim().let { n -> if (n.isEmpty()) "" else " ($n)" } }
                     ).joinToString(" · ")
                     Cell2(l.bill.billNo, adj, 1f, bold = true)
                     Cell(moneyFull(l.amounts.paid), 0f, TextAlign.End, width = AMOUNT_W)
@@ -256,7 +265,7 @@ private fun AdviceDetail(id: String, onEdit: () -> Unit, onDeleted: () -> Unit) 
 @Composable
 private fun Totals(t: AdviceTotals) {
     Column(Modifier.fillMaxWidth()) {
-        listOf("Amount paid" to t.paid, "Cash discount" to t.cashDiscount, "Goods return" to t.goodsReturn, "Rate difference" to t.rateDiff, "Claim / defect" to t.claim).forEach { (label, v) ->
+        listOf("Amount paid" to t.paid, "Cash discount" to t.cashDiscount, "Goods return" to t.goodsReturn, "Rate difference" to t.rateDiff, "Claim / defect" to t.claim, "Others" to t.other).forEach { (label, v) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                 Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(moneyFull(v), style = MaterialTheme.typography.bodyMedium.merge(Numeric))
@@ -277,7 +286,7 @@ private fun amountValid(text: String) = text.isBlank() || (PaymentMath.parse(tex
 /** Mirrors the phone's advice editor line. */
 private class LineState(
     val pair: PairBill, paid: String, cdPercent: String, cdAmount: String, goodsReturn: String, rateDiff: String,
-    claim: String = "", claimNote: String = ""
+    claim: String = "", claimNote: String = "", other: String = "", otherNote: String = ""
 ) {
     var paid by mutableStateOf(paid)
     var cdPercent by mutableStateOf(cdPercent)
@@ -287,26 +296,27 @@ private class LineState(
     /** Claim / defect deduction the buyer cut, with its reason. */
     var claim by mutableStateOf(claim)
     var claimNote by mutableStateOf(claimNote)
+    /** Any other adjustment (e.g. an older bill's short payment settled now), with its remark. */
+    var other by mutableStateOf(other)
+    var otherNote by mutableStateOf(otherNote)
     val billId: String get() = pair.bill.id
-    val valid: Boolean get() = listOf(paid, cdPercent, cdAmount, goodsReturn, rateDiff, claim).all(::amountValid)
+    val valid: Boolean get() = listOf(paid, cdPercent, cdAmount, goodsReturn, rateDiff, claim, other).all(::amountValid)
 
     fun amounts() = LineAmounts(
         PaymentMath.parse(paid) ?: 0.0, PaymentMath.parse(cdPercent), PaymentMath.parse(cdAmount), PaymentMath.parse(goodsReturn), PaymentMath.parse(rateDiff),
-        PaymentMath.parse(claim), claimNote.trim()
+        PaymentMath.parse(claim), claimNote.trim(), PaymentMath.parse(other), otherNote.trim().take(LineAmounts.OTHER_NOTE_MAX)
     )
 
     companion object {
-        /** A new line settles the bill's remaining balance, less its agreed cash discount. */
-        fun fresh(pair: PairBill): LineState {
-            val bill = pair.bill
-            val cd = bill.cdAmount ?: PaymentMath.percentOf(bill.amount, bill.cdPercent)
-            val paid = pair.balanceBefore?.let { PaymentMath.round2(it - (cd ?: 0.0)) }?.takeIf { it > 0 }
-            return LineState(pair, PaymentMath.plain(paid), PaymentMath.plain(bill.cdPercent), PaymentMath.plain(cd), "", "")
+        /** A new line settles the bill's remaining balance (see [LineAmounts.suggested]). */
+        fun fresh(pair: PairBill): LineState = LineAmounts.suggested(pair).let { a ->
+            LineState(pair, if (a.paid > 0) PaymentMath.plain(a.paid) else "", PaymentMath.plain(a.cdPercent), PaymentMath.plain(a.cdAmount), "", "",
+                other = PaymentMath.plain(a.other), otherNote = a.otherNote)
         }
 
         fun of(pair: PairBill, a: LineAmounts) = LineState(
             pair, PaymentMath.plain(a.paid), PaymentMath.plain(a.cdPercent), PaymentMath.plain(a.cdAmount), PaymentMath.plain(a.goodsReturn), PaymentMath.plain(a.rateDiff),
-            PaymentMath.plain(a.claim), a.claimNote
+            PaymentMath.plain(a.claim), a.claimNote, PaymentMath.plain(a.other), a.otherNote
         )
     }
 }
@@ -327,6 +337,9 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
     var balanceText by remember { mutableStateOf("") }
     var balanceSide by remember { mutableStateOf(BalanceSide.DR) }
     var remarks by remember { mutableStateOf("") }
+    // Cheque / payment images: stored on this laptop under the advice id (a draft key until a new advice is saved).
+    val imageKey = remember { editingId ?: AdviceImages.newDraftKey() }
+    val images = remember { mutableStateListOf<String>() }
     val lines = remember { mutableStateListOf<LineState>() }
     var available by remember { mutableStateOf<List<PairBill>?>(null) }
     var presetPending by remember { mutableStateOf(presetBillId) }
@@ -352,6 +365,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         mode = a.mode; reference = a.reference; balanceText = PaymentMath.plain(a.balanceAmount); balanceSide = a.balanceSide ?: BalanceSide.DR
         cheque = a.chequeDetails
         remarks = a.remarks
+        images.addAll(a.images)
         val byId = pairs.associateBy { it.bill.id }
         a.lines.forEach { line ->
             val pair = byId[line.bill.id] ?: withContext(Dispatchers.IO) { app.payments.pairBill(line.bill.id, editingId) }
@@ -418,7 +432,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
         val draft = AdviceDraft(
             id = editingId, payDate = day!!, buyer = buyer.trim(), supplier = supplier.trim(), mode = mode, reference = reference.trim(),
             balanceAmount = PaymentMath.parse(balanceText), balanceSide = balanceSide, remarks = remarks.trim(),
-            lines = lines.map { it.billId to it.amounts() }, chequeDetails = cheque
+            lines = lines.map { it.billId to it.amounts() }, images = images.toList(), chequeDetails = cheque
         )
         busy = true
         scope.launch {
@@ -437,7 +451,7 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
                 // New advices take the next FY number from the cloud's advice counter; offline they wait for it.
                 val number = if (editingId == null) app.engine.allocateAdviceNo(draft.payDate) else null
                 withContext(Dispatchers.IO) {
-                    app.payments.save(draft, number.orEmpty()).also {
+                    app.payments.save(draft, number.orEmpty(), imageDraftKey = imageKey.takeIf { editingId == null }).also {
                         if (!AdviceNumber.isPending(it.adviceNo)) runCatching { AdvicePdf.write(it, AdvicePdf.fileFor(it, AppPaths.documents)) }
                     }
                 }
@@ -609,6 +623,10 @@ private fun AdviceEditor(editingId: String?, presetBillId: String?, onDone: (Str
                 Panel(Modifier.fillMaxWidth(), title = "Remarks") {
                     Field(remarks, { remarks = it }, "Remarks (optional)", Modifier.fillMaxWidth(), singleLine = false, minLines = 2)
                 }
+                Spacer(Modifier.height(14.dp))
+                Panel(Modifier.fillMaxWidth(), title = "Cheque / payment images") {
+                    AdviceImagesStrip(imageKey, images, editable = true)
+                }
                 AnimatedVisibility(problems.isNotEmpty()) {
                     Surface(Modifier.fillMaxWidth().padding(top = 14.dp), RoundedCornerShape(10.dp), color = Brand.Amber.copy(alpha = 0.08f), border = BorderStroke(1.dp, Brand.Amber.copy(alpha = 0.35f))) {
                         Column(Modifier.padding(12.dp)) {
@@ -707,10 +725,15 @@ private fun LineEditor(line: LineState, note: PartyNote?, onRemove: () -> Unit) 
                 amount("Goods return", line.goodsReturn, 1f) { line.goodsReturn = it }
                 amount("Rate diff.", line.rateDiff, 1f) { line.rateDiff = it }
                 amount("Claim / defect", line.claim, 1f) { line.claim = it }
+                amount("Others", line.other, 1f) { line.other = it }
             }
             if (line.claim.isNotBlank() || line.claimNote.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Field(line.claimNote, { line.claimNote = it }, "Claim reason (e.g. 2 than defective, shade variation)", Modifier.fillMaxWidth())
+            }
+            if (line.other.isNotBlank() || line.otherNote.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Field(line.otherNote, { line.otherNote = it.take(LineAmounts.OTHER_NOTE_MAX) }, "Others remark (e.g. ${LineAmounts.OLDER_BILL_NOTE})", Modifier.fillMaxWidth())
             }
         }
     }

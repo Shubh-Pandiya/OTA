@@ -522,6 +522,7 @@ internal fun AdviceDetailPage(
                                 am.goodsReturn?.let { "GR ${rupees(it)}" },
                                 am.rateDiff?.let { "RD ${rupees(it)}" },
                                 am.claim?.let { "Claim ${rupees(it)}" + am.claimNote.takeIf { n -> n.isNotBlank() }?.let { n -> " ($n)" }.orEmpty() },
+                                am.other?.let { "Others ${rupees(it)}" + am.otherNote.takeIf { n -> n.isNotBlank() }?.let { n -> " ($n)" }.orEmpty() },
                                 line.bill.balance?.let { "now due ${rupees(it)}" }
                             ).joinToString(" · "),
                             onClick = { onOpen(PaymentPage.BillView(line.bill.id)) }
@@ -572,6 +573,7 @@ private fun TotalsSection(totals: AdviceTotals, balanceAmount: Double?, balanceS
             DetailRow("Goods return", rupees(totals.goodsReturn))
             DetailRow("Rate difference", rupees(totals.rateDiff))
             if (totals.claim != 0.0) DetailRow("Claim / defect", rupees(totals.claim))
+            if (totals.other != 0.0) DetailRow("Others", rupees(totals.other))
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             DetailRow("Total adjusted", rupees(totals.settled))
             DetailRow("Balance (Dr/Cr)", balanceAmount?.let { "${rupees(it)} ${balanceSide?.label.orEmpty()}".trim() }.orEmpty())
@@ -590,7 +592,9 @@ private class LineState(
     goodsReturn: String,
     rateDiff: String,
     claim: String = "",
-    claimNote: String = ""
+    claimNote: String = "",
+    other: String = "",
+    otherNote: String = ""
 ) {
     var paid by mutableStateOf(paid)
     var cdPercent by mutableStateOf(cdPercent)
@@ -599,9 +603,11 @@ private class LineState(
     var rateDiff by mutableStateOf(rateDiff)
     var claim by mutableStateOf(claim)
     var claimNote by mutableStateOf(claimNote)
+    var other by mutableStateOf(other)
+    var otherNote by mutableStateOf(otherNote)
 
     val billId: String get() = pair.bill.id
-    val valid: Boolean get() = listOf(paid, cdPercent, cdAmount, goodsReturn, rateDiff, claim).all(::amountValid)
+    val valid: Boolean get() = listOf(paid, cdPercent, cdAmount, goodsReturn, rateDiff, claim, other).all(::amountValid)
 
     fun amounts() = LineAmounts(
         paid = PaymentMath.parse(paid) ?: 0.0,
@@ -610,21 +616,21 @@ private class LineState(
         goodsReturn = PaymentMath.parse(goodsReturn),
         rateDiff = PaymentMath.parse(rateDiff),
         claim = PaymentMath.parse(claim),
-        claimNote = if (PaymentMath.parse(claim) == null) "" else claimNote.trim()
+        claimNote = if (PaymentMath.parse(claim) == null) "" else claimNote.trim(),
+        other = PaymentMath.parse(other),
+        otherNote = if (PaymentMath.parse(other) == null) "" else otherNote.trim().take(LineAmounts.OTHER_NOTE_MAX)
     )
 
     companion object {
-        /** A new line settles the bill's remaining balance, less its agreed cash discount. */
-        fun fresh(pair: PairBill): LineState {
-            val bill = pair.bill
-            val cd = bill.cdAmount ?: PaymentMath.percentOf(bill.amount, bill.cdPercent)
-            val paid = pair.balanceBefore?.let { PaymentMath.round2(it - (cd ?: 0.0)) }?.takeIf { it > 0 }
-            return LineState(pair, PaymentMath.plain(paid), PaymentMath.plain(bill.cdPercent), PaymentMath.plain(cd), "", "")
+        /** A new line settles the bill's remaining balance (see [LineAmounts.suggested]). */
+        fun fresh(pair: PairBill): LineState = LineAmounts.suggested(pair).let { a ->
+            LineState(pair, if (a.paid > 0) PaymentMath.plain(a.paid) else "", PaymentMath.plain(a.cdPercent), PaymentMath.plain(a.cdAmount), "", "",
+                other = PaymentMath.plain(a.other), otherNote = a.otherNote)
         }
 
         fun of(pair: PairBill, a: LineAmounts) = LineState(
             pair, PaymentMath.plain(a.paid), PaymentMath.plain(a.cdPercent), PaymentMath.plain(a.cdAmount), PaymentMath.plain(a.goodsReturn),
-            PaymentMath.plain(a.rateDiff), PaymentMath.plain(a.claim), a.claimNote
+            PaymentMath.plain(a.rateDiff), PaymentMath.plain(a.claim), a.claimNote, PaymentMath.plain(a.other), a.otherNote
         )
     }
 }
@@ -1001,6 +1007,7 @@ internal fun AdviceEditorPage(page: PaymentPage.AdviceEdit, deps: PaymentDeps, o
                 DetailRow("Goods return", rupees(totals.goodsReturn))
                 DetailRow("Rate difference", rupees(totals.rateDiff))
                 DetailRow("Claim / defect", rupees(totals.claim))
+                DetailRow("Others", rupees(totals.other))
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 DetailRow("Total adjusted", rupees(totals.settled))
             }
@@ -1234,6 +1241,25 @@ private fun LineEditor(line: LineState, note: PartyNote?, onRemove: () -> Unit) 
                         label = { Text("Claim reason") },
                         placeholder = { Text("e.g. 2 than shade variation") },
                         leadingIcon = { Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                AmountField(
+                    value = line.other,
+                    onValueChange = { line.other = it },
+                    label = "Others",
+                    supportingText = "Any other adjustment, e.g. an older bill's short payment settled now"
+                )
+                AnimatedVisibility(visible = line.other.isNotBlank(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    OutlinedTextField(
+                        value = line.otherNote,
+                        onValueChange = { line.otherNote = it.take(LineAmounts.OTHER_NOTE_MAX) },
+                        label = { Text("Others remark") },
+                        placeholder = { Text("e.g. ${LineAmounts.OLDER_BILL_NOTE}") },
+                        leadingIcon = { Icon(Icons.Default.RateReview, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),

@@ -31,7 +31,8 @@ internal class PhoneSearch(private val helper: OtaDatabase, private val orders: 
         val lines = db.rows(sql.lines) { c ->
             c.getString(0) to SearchAdviceLine(c.getString(1), LineAmounts(
                 paid = c.getDouble(2), cdAmount = c.doubleOrNull(3), goodsReturn = c.doubleOrNull(4),
-                rateDiff = c.doubleOrNull(5), claim = c.doubleOrNull(6), claimNote = c.getString(7)
+                rateDiff = c.doubleOrNull(5), claim = c.doubleOrNull(6), claimNote = c.getString(7),
+                other = c.doubleOrNull(8), otherNote = c.getString(9)
             ))
         }.groupBy({ it.first }, { it.second })
         val advices = db.rows(sql.advices) { c ->

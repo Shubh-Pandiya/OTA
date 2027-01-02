@@ -12,7 +12,10 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.otaapplication.data.AdviceImageFiles
+import com.example.otaapplication.data.AdviceTotals
+import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PaymentAdvice
+import com.example.otaapplication.data.PaymentMath
 import com.example.otaapplication.data.PaymentMode
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -56,6 +59,28 @@ object AdvicePdf {
         Col("CLAIM", 444f, 494f, true),
         Col("TOTAL", 494f, 555f, true)
     )
+    private val olderCols = listOf(
+        Col("BILL NO", 40f, 120f, false),
+        Col("BILL DATE", 120f, 184f, false),
+        Col("BILL AMT", 184f, 256f, true),
+        Col("EARLIER SETTLED", 256f, 352f, true),
+        Col("SETTLED NOW", 352f, 430f, true),
+        Col("BALANCE LEFT", 430f, 555f, true)
+    )
+    private val olderBrown = Color.rgb(0x8A, 0x5A, 0x2B)
+
+    /** "3", or "3 + 1 older" when older bills are settled too. */
+    internal fun billsCovered(current: Int, older: Int) = when {
+        older == 0 -> "$current"
+        current == 0 -> "$older older"
+        else -> "$current + $older older"
+    }
+
+    /** What a settled-now amount is made of, e.g. "Others" or "Paid, Others". */
+    internal fun settledParts(a: LineAmounts) = listOfNotNull(
+        "Paid".takeIf { a.paid != 0.0 }, "C.D.".takeIf { (a.cdAmount ?: 0.0) != 0.0 }, "G.R.".takeIf { (a.goodsReturn ?: 0.0) != 0.0 },
+        "R.D.".takeIf { (a.rateDiff ?: 0.0) != 0.0 }, "Claim".takeIf { (a.claim ?: 0.0) != 0.0 }, "Others".takeIf { (a.other ?: 0.0) != 0.0 }
+    ).joinToString(", ")
 
     fun fileFor(advice: PaymentAdvice): File {
         val month = advice.payDate.month.name.lowercase().replaceFirstChar { it.uppercase() }
@@ -145,11 +170,11 @@ object AdvicePdf {
         cheque?.let { drawLayout(canvas, it, LEFT, 221f + shift) }
         val tableTop = 226f + shift + (cheque?.height ?: 0)
         var y = tableTop
-        fun header() {
-            paint.style = Paint.Style.FILL; paint.color = orange
+        fun header(columns: List<Col>, color: Int) {
+            paint.style = Paint.Style.FILL; paint.color = color
             canvas.drawRect(LEFT, y, RIGHT, y + 22f, paint)
             paint.color = Color.WHITE; paint.typeface = fontBold; paint.textSize = 8.5f
-            cols.forEach { c ->
+            columns.forEach { c ->
                 if (c.numeric) {
                     // Rupee columns: the title, with "(₹)" under it.
                     paint.textAlign = Paint.Align.RIGHT
@@ -161,106 +186,160 @@ object AdvicePdf {
             paint.textAlign = Paint.Align.LEFT; paint.color = Color.BLACK
             y += 22f
         }
+        var columns = cols
+        var headerColor = orange
         var gridTop = y
         fun grid(bottom: Float) {
             paint.style = Paint.Style.STROKE; paint.color = Color.BLACK; paint.strokeWidth = 1f
             canvas.drawRect(LEFT, gridTop, RIGHT, bottom, paint)
-            cols.drop(1).forEach { canvas.drawLine(it.x0, gridTop, it.x0, bottom, paint) }
+            columns.drop(1).forEach { canvas.drawLine(it.x0, gridTop, it.x0, bottom, paint) }
             paint.style = Paint.Style.FILL
         }
-        fun newPage() {
-            grid(y)
+        fun startPage() {
             doc.finishPage(page)
             pageNo++
             page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
             canvas = page.canvas
-            y = 50f; gridTop = y
-            header()
         }
-        header()
-        gridTop = tableTop
+        fun newPage() {
+            grid(y)
+            startPage()
+            y = 50f; gridTop = y
+            header(columns, headerColor)
+        }
+        fun num(col: Col, value: Double?, rowY: Float, bold: Boolean = false) {
+            if (value == null) return
+            paint.typeface = if (bold) fontBold else fontRegular; paint.textSize = 9f; paint.color = Color.BLACK
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(money.format(value), col.x1 - 4f, rowY + 14f, paint)
+            paint.textAlign = Paint.Align.LEFT; paint.typeface = fontRegular
+        }
+        fun small(text: String, x: Float, baseline: Float, size: Float = 7.5f) {
+            paint.typeface = fontRegular; paint.textSize = size; paint.color = Color.DKGRAY; paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(text, x, baseline, paint)
+            paint.textSize = 9f; paint.color = Color.BLACK; paint.textAlign = Paint.Align.LEFT
+        }
+        fun rowLine() { paint.style = Paint.Style.STROKE; canvas.drawLine(LEFT, y, RIGHT, y, paint); paint.style = Paint.Style.FILL }
         val cellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 9f }
         val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 7.5f; color = Color.DKGRAY }
-        advice.lines.forEachIndexed { i, line ->
-            val bill = line.bill
-            val a = line.amounts
-            val billNoLayout = layout(bill.billNo, (cols[1].x1 - cols[1].x0 - 8).toInt(), cellPaint)
-            val lrLayout = bill.lrNo.takeIf { it.isNotBlank() }?.let { layout("LR: $it", (cols[1].x1 - cols[1].x0 - 8).toInt(), smallPaint) }
-            val cdNote = a.cdPercent?.let { "(${trimPercent(it)}%)" }
-            val rowH = maxOf(20f, billNoLayout.height + (lrLayout?.height ?: 0) + 8f, if (cdNote != null) 26f else 0f)
-            if (y + rowH > BOTTOM) newPage()
-            paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = fontRegular; paint.textSize = 9f
-            paint.textAlign = Paint.Align.LEFT
-            canvas.drawText("${i + 1}", cols[0].x0 + 4f, y + 14f, paint)
-            drawLayout(canvas, billNoLayout, cols[1].x0 + 4f, y + 5f)
-            lrLayout?.let { drawLayout(canvas, it, cols[1].x0 + 4f, y + 5f + billNoLayout.height) }
-            canvas.drawText(bill.billDate?.format(dateFormat).orEmpty(), cols[2].x0 + 4f, y + 14f, paint)
+
+        // This advice's own bills; bills short-paid earlier and settled now follow in their own table.
+        val (older, current) = advice.lines.partition { it.olderBill }
+        if (current.isNotEmpty()) {
+            header(cols, orange)
+            gridTop = tableTop
+            val billW = (cols[1].x1 - cols[1].x0 - 8).toInt()
+            current.forEachIndexed { i, line ->
+                val bill = line.bill
+                val a = line.amounts
+                val billNoLayout = layout(bill.billNo, billW, cellPaint)
+                val lrLayout = bill.lrNo.takeIf { it.isNotBlank() }?.let { layout("LR: $it", billW, smallPaint) }
+                val cdNote = a.cdPercent?.let { "(${trimPercent(it)}%)" }
+                // TOTAL includes Others, which has no column; say so under it.
+                val othersNote = a.other?.takeIf { it != 0.0 }?.let { "incl. Others" }
+                val rowH = maxOf(20f, billNoLayout.height + (lrLayout?.height ?: 0) + 8f, if (cdNote != null || othersNote != null) 26f else 0f)
+                if (y + rowH > BOTTOM) newPage()
+                paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = fontRegular; paint.textSize = 9f
+                paint.textAlign = Paint.Align.LEFT
+                canvas.drawText("${i + 1}", cols[0].x0 + 4f, y + 14f, paint)
+                drawLayout(canvas, billNoLayout, cols[1].x0 + 4f, y + 5f)
+                lrLayout?.let { drawLayout(canvas, it, cols[1].x0 + 4f, y + 5f + billNoLayout.height) }
+                canvas.drawText(bill.billDate?.format(dateFormat).orEmpty(), cols[2].x0 + 4f, y + 14f, paint)
+                num(cols[3], bill.amount, y); num(cols[4], a.paid, y); num(cols[5], a.cdAmount, y); num(cols[6], a.goodsReturn, y)
+                num(cols[7], a.rateDiff, y); num(cols[8], a.claim, y); num(cols[9], a.settled, y)
+                if (cdNote != null) small(cdNote, cols[5].x1 - 4f, y + 23f)
+                if (othersNote != null) small(othersNote, cols[9].x1 - 4f, y + 23f)
+                y += rowH
+                rowLine()
+            }
+            val ct = AdviceTotals.of(current.map { it.amounts })
+            if (y + 22f > BOTTOM) newPage()
+            paint.style = Paint.Style.FILL; paint.color = Color.argb(28, 255, 111, 0)
+            canvas.drawRect(LEFT, y, RIGHT, y + 22f, paint)
+            paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9f; paint.textAlign = Paint.Align.LEFT
+            canvas.drawText("TOTAL", cols[1].x0 + 4f, y + 15f, paint)
             paint.textAlign = Paint.Align.RIGHT
-            fun num(col: Int, value: Double?) { if (value != null) canvas.drawText(money.format(value), cols[col].x1 - 4f, y + 14f, paint) }
-            num(3, bill.amount); num(4, a.paid); num(5, a.cdAmount); num(6, a.goodsReturn); num(7, a.rateDiff); num(8, a.claim); num(9, a.settled)
-            if (cdNote != null) {
-                paint.textSize = 7.5f; paint.color = Color.DKGRAY
-                canvas.drawText(cdNote, cols[5].x1 - 4f, y + 23f, paint)
-                paint.textSize = 9f; paint.color = Color.BLACK
+            listOf(4 to ct.paid, 5 to ct.cashDiscount, 6 to ct.goodsReturn, 7 to ct.rateDiff, 8 to ct.claim, 9 to ct.settled).forEach { (col, v) ->
+                canvas.drawText(money.format(v), cols[col].x1 - 4f, y + 15f, paint)
             }
             paint.textAlign = Paint.Align.LEFT
-            y += rowH
-            paint.style = Paint.Style.STROKE; canvas.drawLine(LEFT, y, RIGHT, y, paint); paint.style = Paint.Style.FILL
+            y += 22f
+            grid(y)
         }
-        // Totals row
-        val t = advice.totals
-        if (y + 22f > BOTTOM) newPage()
-        paint.style = Paint.Style.FILL; paint.color = Color.argb(28, 255, 111, 0)
-        canvas.drawRect(LEFT, y, RIGHT, y + 22f, paint)
-        paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9f; paint.textAlign = Paint.Align.LEFT
-        canvas.drawText("TOTAL", cols[1].x0 + 4f, y + 15f, paint)
-        paint.textAlign = Paint.Align.RIGHT
-        listOf(4 to t.paid, 5 to t.cashDiscount, 6 to t.goodsReturn, 7 to t.rateDiff, 8 to t.claim, 9 to t.settled).forEach { (col, v) ->
-            canvas.drawText(money.format(v), cols[col].x1 - 4f, y + 15f, paint)
-        }
-        paint.textAlign = Paint.Align.LEFT
-        y += 22f
-        grid(y)
 
-        // ---- Claim reasons, under the table
-        val claimNotes = advice.lines.filter { it.amounts.claim != null && it.amounts.claimNote.isNotBlank() }
-            .joinToString("\n") { "Bill ${it.bill.billNo}: ${it.amounts.claimNote.trim()}" }
-        if (claimNotes.isNotEmpty()) {
-            val notesLayout = layout("Claim / defect\n$claimNotes", (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 9f; color = Color.DKGRAY })
-            if (y + notesLayout.height + 12f > BOTTOM) {
-                doc.finishPage(page); pageNo++
-                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create()); canvas = page.canvas
-                y = 50f
+        // ---- Older bills settled on this advice: what was settled before, now, and what is left.
+        if (older.isNotEmpty()) {
+            if (y + 14f + 22f + 30f + 22f > BOTTOM) { startPage(); y = 50f } else if (current.isNotEmpty()) y += 14f
+            paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = fontBold; paint.textSize = 9.5f; paint.textAlign = Paint.Align.LEFT
+            canvas.drawText("OLDER BILLS SETTLED ON THIS ADVICE", LEFT, y + 8f, paint)
+            y += 14f
+            columns = olderCols; headerColor = olderBrown
+            gridTop = y
+            header(columns, headerColor)
+            val billW = (olderCols[0].x1 - olderCols[0].x0 - 8).toInt()
+            older.forEach { line ->
+                val bill = line.bill
+                val a = line.amounts
+                val billNoLayout = layout(bill.billNo, billW, cellPaint)
+                val lrLayout = bill.lrNo.takeIf { it.isNotBlank() }?.let { layout("LR: $it", billW, smallPaint) }
+                val rowH = maxOf(30f, billNoLayout.height + (lrLayout?.height ?: 0) + 8f)
+                if (y + rowH > BOTTOM) newPage()
+                paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.typeface = fontRegular; paint.textSize = 9f
+                paint.textAlign = Paint.Align.LEFT
+                drawLayout(canvas, billNoLayout, olderCols[0].x0 + 4f, y + 5f)
+                lrLayout?.let { drawLayout(canvas, it, olderCols[0].x0 + 4f, y + 5f + billNoLayout.height) }
+                canvas.drawText(bill.billDate?.format(dateFormat).orEmpty(), olderCols[1].x0 + 4f, y + 14f, paint)
+                num(olderCols[2], bill.amount, y); num(olderCols[3], line.earlier, y); num(olderCols[4], a.settled, y, bold = true)
+                small("(${settledParts(a)})", olderCols[4].x1 - 4f, y + 24f, 7f)
+                val left = bill.amount?.let { PaymentMath.round2(it - line.earlier - a.settled) }
+                paint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(left?.let { money.format(it) + if (kotlin.math.abs(it) < 0.005) "  (Paid)" else "" } ?: "—", olderCols[5].x1 - 4f, y + 14f, paint)
+                paint.textAlign = Paint.Align.LEFT
+                y += rowH
+                rowLine()
             }
-            drawLayout(canvas, notesLayout, LEFT, y + 8f)
-            y += notesLayout.height + 8f
+            grid(y)
         }
 
-        // ---- Summary
+        // ---- Summary box, bottom right: every adjustment, with the claim reasons and Others remarks inside.
+        val t = advice.totals
+        val boxLeft = 320f
+        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 8f; color = Color.DKGRAY }
+        val noteW = (RIGHT - boxLeft - 22f).toInt()
+        fun notes(lines: List<String>) = lines.takeIf { it.isNotEmpty() }?.let { layout(it.joinToString("\n"), noteW, notePaint) }
+        val claimNotes = notes(advice.lines.filter { it.amounts.claim != null && it.amounts.claim != 0.0 }.map { l ->
+            "(Bill ${l.bill.billNo}" + l.amounts.claimNote.trim().let { if (it.isEmpty()) ")" else ": $it)" }
+        })
+        val otherNotes = notes(advice.lines.filter { it.amounts.other != null && it.amounts.other != 0.0 }.map { l ->
+            "(" + l.amounts.otherNote.trim().let { if (it.isEmpty()) "" else "$it - " } + "Bill ${l.bill.billNo})"
+        })
+        data class Entry(val label: String, val value: Double, val bold: Boolean = false, val note: StaticLayout? = null)
+        val entries = listOfNotNull(
+            Entry("Amount paid", t.paid, bold = true),
+            Entry("Cash discount", t.cashDiscount),
+            Entry("Goods return", t.goodsReturn),
+            Entry("Rate difference", t.rateDiff),
+            Entry("Claim / defect", t.claim, note = claimNotes).takeIf { t.claim != 0.0 },
+            Entry("Others", t.other, note = otherNotes).takeIf { t.other != 0.0 }
+        )
+        val boxH = 30f + (entries.size + 1) * 16f + entries.sumOf { (it.note?.let { n -> n.height + 2 } ?: 0) }
         val remarksLayout = advice.remarks.takeIf { it.isNotBlank() }?.let {
             layout(it, (RIGHT - LEFT).toInt(), TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 10f })
         }
-        val rows = if (t.claim != 0.0) 6 else 5
-        val summaryH = 30f + rows * 16f + 20f + (remarksLayout?.let { it.height + 30f } ?: 0f) + 130f
-        if (y + summaryH > BOTTOM) {
-            doc.finishPage(page); pageNo++
-            page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create()); canvas = page.canvas
-            y = 60f
-        } else y += 24f
-        val boxLeft = 330f
-        paint.style = Paint.Style.STROKE; canvas.drawRect(boxLeft, y, RIGHT, y + rows * 16f + 30f, paint); paint.style = Paint.Style.FILL
+        val summaryH = boxH + 20f + (remarksLayout?.let { it.height + 30f } ?: 0f) + 130f
+        if (y + summaryH > BOTTOM) { startPage(); y = 60f } else y += 24f
+        paint.style = Paint.Style.STROKE; paint.color = Color.BLACK; canvas.drawRect(boxLeft, y, RIGHT, y + boxH, paint); paint.style = Paint.Style.FILL
         var sy = y + 16f
         fun summary(label: String, value: String, bold: Boolean = false) {
-            paint.typeface = if (bold) fontBold else fontRegular; paint.textSize = 10f
+            paint.typeface = if (bold) fontBold else fontRegular; paint.textSize = 10f; paint.color = Color.BLACK
             paint.textAlign = Paint.Align.LEFT; canvas.drawText(label, boxLeft + 8f, sy, paint)
             paint.textAlign = Paint.Align.RIGHT; canvas.drawText(value, RIGHT - 8f, sy, paint)
             sy += 16f
         }
-        summary("Amount paid", "₹ ${money.format(t.paid)}", bold = true)
-        summary("Cash discount", "₹ ${money.format(t.cashDiscount)}")
-        summary("Goods return", "₹ ${money.format(t.goodsReturn)}")
-        summary("Rate difference", "₹ ${money.format(t.rateDiff)}")
-        if (t.claim != 0.0) summary("Claim / defect", "₹ ${money.format(t.claim)}")
+        entries.forEach { e ->
+            summary(e.label, "₹ ${money.format(e.value)}", e.bold)
+            e.note?.let { drawLayout(canvas, it, boxLeft + 14f, sy - 13f); sy += it.height + 2f }
+        }
         paint.style = Paint.Style.STROKE; canvas.drawLine(boxLeft, sy - 11f, RIGHT, sy - 11f, paint); paint.style = Paint.Style.FILL
         sy += 2f
         summary("Total adjusted", "₹ ${money.format(t.settled)}", bold = true)
@@ -269,7 +348,7 @@ object AdvicePdf {
 
         // Left of the summary box: count of bills.
         paint.textAlign = Paint.Align.LEFT; paint.typeface = fontBold; paint.textSize = 10f
-        canvas.drawText("Bills covered: ${advice.lines.size}", LEFT, y + 16f, paint)
+        canvas.drawText("Bills covered: ${billsCovered(current.size, older.size)}", LEFT, y + 16f, paint)
         y = sy + 10f
         remarksLayout?.let {
             paint.typeface = fontBold; paint.textSize = 11f; paint.textAlign = Paint.Align.LEFT

@@ -317,6 +317,8 @@ class SyncEngine(
                 }
             }
             scanProfiles.sync()
+            // Images stay on this laptop; those of advices deleted elsewhere go with them.
+            withContext(Dispatchers.IO) { runCatching { payments.pruneImages() } }
             reportPull(notices)
             if (maintenance && (isAdmin() || testBooks())) maintain(notices)
         } catch (e: CloudException) {

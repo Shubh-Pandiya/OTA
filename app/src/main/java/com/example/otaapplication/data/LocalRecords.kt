@@ -74,10 +74,11 @@ class LocalRecords(
                 AdviceValue(c.getString(4), c.stringOrNull(5), c.getString(6), c.getString(7), c.getString(8), c.getString(9), c.doubleOrNull(10), c.stringOrNull(11), c.getString(12),
                     ChequeDetails.fromStorage(c.stringOrNull(13)))
             }
-            "advice_lines" -> rows(OrderTable.ADVICE_LINES, "advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note") { c ->
+            "advice_lines" -> rows(OrderTable.ADVICE_LINES, "advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note, other, other_note") { c ->
                 AdviceLineValue(
                     c.getString(4), c.getString(5),
-                    LineAmounts(c.getDouble(6), c.doubleOrNull(7), c.doubleOrNull(8), c.doubleOrNull(9), c.doubleOrNull(10), c.doubleOrNull(11), c.stringOrNull(12).orEmpty())
+                    LineAmounts(c.getDouble(6), c.doubleOrNull(7), c.doubleOrNull(8), c.doubleOrNull(9), c.doubleOrNull(10), c.doubleOrNull(11), c.stringOrNull(12).orEmpty(),
+                        c.doubleOrNull(13), c.stringOrNull(14).orEmpty())
                 )
             }
             else -> emptyList()

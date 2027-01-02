@@ -47,13 +47,22 @@ data class OrderFilter(
 
 /** Bill select list and row mapping shared by the order and payment stores. Bills are aliased `b`. */
 object BillSql {
-    private const val LINE_SETTLED = "l.paid + coalesce(l.cd_amount, 0) + coalesce(l.goods_return, 0) + coalesce(l.rate_diff, 0) + coalesce(l.claim, 0)"
+    private const val LINE_SETTLED = "l.paid + coalesce(l.cd_amount, 0) + coalesce(l.goods_return, 0) + coalesce(l.rate_diff, 0) + coalesce(l.claim, 0) + coalesce(l.other, 0)"
     private const val LIVE_LINES = "from advice_lines l join payment_advices a on a.id = l.advice_id where l.bill_id = b.id and not l.deleted and not a.deleted"
 
     const val COLUMNS = """b.id, b.bill_no, b.bill_date, b.amount, b.lr_no, b.cd_percent, b.cd_amount, b.items, b.buyer, b.supplier, b.transport, b.gst_percent, b.discounts, b.local_remark,
         (select count(*) from order_bills x join orders xo on xo.id = x.order_id where x.bill_id = b.id and not x.deleted and not xo.deleted) as order_count,
         (select coalesce(sum($LINE_SETTLED), 0) $LIVE_LINES) as settled,
         (select count(*) $LIVE_LINES) as advice_count"""
+
+    /**
+     * What advices before the one of line `l` settled on its bill: dated earlier, or the same day with
+     * a lower number. Used by the advice PDF's "Older bills settled".
+     */
+    val EARLIER_SETTLED = """(select coalesce(sum(${LINE_SETTLED.replace("l.", "e.")}), 0)
+        from advice_lines e join payment_advices ea on ea.id = e.advice_id join payment_advices me on me.id = l.advice_id
+        where e.bill_id = l.bill_id and e.advice_id <> l.advice_id and not e.deleted and not ea.deleted
+          and (coalesce(ea.pay_date, '-infinity'::date), ea.advice_no) < (coalesce(me.pay_date, '-infinity'::date), me.advice_no)) as earlier_settled"""
 
     /** Settled by advices other than the one bound to the single `?::text` parameter. */
     const val SETTLED_EXCLUDING = "(select coalesce(sum($LINE_SETTLED), 0) $LIVE_LINES and a.id::text <> ?) as settled_elsewhere"

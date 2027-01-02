@@ -217,7 +217,7 @@ class AccountReports(private val db: Db, private val store: AccountsStore, priva
 
     /**
      * Trade statement of a buyer or supplier (memorandum, outside the books): their bills against
-     * what payment advices settled — paid, cash discount, goods return, rate difference and claims.
+     * what payment advices settled — paid, cash discount, goods return, rate difference, claims and others.
      */
     fun partyStatement(accountId: String, from: LocalDate?, to: LocalDate?, f: ReportFilter = ReportFilter()): ReportTable {
         val account = store.account(accountId) ?: error("No such account")
@@ -233,12 +233,12 @@ class AccountReports(private val db: Db, private val store: AccountsStore, priva
         }
         if (bills.isNotEmpty()) db.read { c ->
             c.query(
-                """select a.id, a.advice_no, a.pay_date, b.bill_no, l.paid, coalesce(l.cd_amount, 0) cd, coalesce(l.goods_return, 0) gr, coalesce(l.rate_diff, 0) rd, coalesce(l.claim, 0) claim
+                """select a.id, a.advice_no, a.pay_date, b.bill_no, l.paid, coalesce(l.cd_amount, 0) cd, coalesce(l.goods_return, 0) gr, coalesce(l.rate_diff, 0) rd, coalesce(l.claim, 0) claim, coalesce(l.other, 0) other
                    from advice_lines l join payment_advices a on a.id = l.advice_id join bills b on b.id = l.bill_id
                    where not l.deleted and not a.deleted and l.bill_id = any(?)""",
                 uuidArray(bills.map { it.bill.id })
             ) {
-                val parts = listOf("Paid" to "paid", "CD" to "cd", "G.R." to "gr", "R.D." to "rd", "Claim" to "claim")
+                val parts = listOf("Paid" to "paid", "CD" to "cd", "G.R." to "gr", "R.D." to "rd", "Claim" to "claim", "Others" to "other")
                     .map { (label, col) -> label to Paise.of(it.getBigDecimal(col)) }.filter { (_, v) -> v != 0L }
                 Entry(
                     it.date("pay_date"), "Advice ${AdviceNumber.display(it.str("advice_no"))}",

@@ -896,7 +896,8 @@ private fun BillDetailPage(
                             a.cdAmount?.let { "CD ${rupees(it)}" },
                             a.goodsReturn?.let { "GR ${rupees(it)}" },
                             a.rateDiff?.let { "RD ${rupees(it)}" },
-                            a.claim?.let { "Claim ${rupees(it)}" + a.claimNote.takeIf { n -> n.isNotBlank() }?.let { n -> " ($n)" }.orEmpty() }
+                            a.claim?.let { "Claim ${rupees(it)}" + a.claimNote.takeIf { n -> n.isNotBlank() }?.let { n -> " ($n)" }.orEmpty() },
+                            a.other?.let { "Others ${rupees(it)}" + a.otherNote.takeIf { n -> n.isNotBlank() }?.let { n -> " ($n)" }.orEmpty() }
                         )
                         LinkRow(
                             icon = Icons.Default.Payments,

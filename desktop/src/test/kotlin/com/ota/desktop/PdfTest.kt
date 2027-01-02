@@ -90,6 +90,61 @@ class PdfTest {
     }
 
     @Test
+    fun advicePdfShowsClaimOthersAndOlderBillsInTemplateB() {
+        val advice = PaymentAdvice(
+            id = "a42", adviceNo = "26270042", payDate = LocalDate.of(2027, 1, 2),
+            buyer = "Shree Ganesh Garments Private Limited\n12, Rajwada, Indore (M.P.)", supplier = "Raymond Ltd", mode = PaymentMode.ONLINE,
+            reference = "UTR 402711893021", balanceAmount = 0.0, balanceSide = BalanceSide.DR, remarks = "",
+            lines = listOf(
+                AdviceLine("l1", Bill("b310", "INV-310", LocalDate.of(2026, 12, 12), 52500.0), LineAmounts(51450.0, 2.0, 1050.0)),
+                AdviceLine("l2", Bill("b322", "INV-322", LocalDate.of(2026, 12, 18), 31200.0),
+                    LineAmounts(29376.0, 2.0, 624.0, claim = 1200.0, claimNote = "3 pieces torn")),
+                AdviceLine("l3", Bill("b101", "INV-101", LocalDate.of(2026, 10, 5), 40000.0),
+                    LineAmounts(other = 123.0, otherNote = "Older bill settlement"), earlier = 39877.0)
+            )
+        )
+        val file = AdvicePdf.write(advice, File(out, "advice-template-b.pdf"))
+        val (raw, pages) = render(file)
+        val text = raw.replace(Regex("\\s+"), " ")
+        assertEquals(1, pages)
+        assertTrue(file.length() < 60_000, "advice PDF is ${file.length()} bytes")
+        listOf("OLDER BILLS SETTLED ON THIS ADVICE", "EARLIER SETTLED", "SETTLED NOW", "BALANCE LEFT", "39,877.00", "(Others)", "0.00 (Paid)",
+            "Claim / defect ₹ 1,200.00", "(Bill INV-322: 3 pieces torn)", "Others ₹ 123.00", "(Older bill settlement - Bill INV-101)",
+            "Total adjusted ₹ 83,823.00", "Bills covered: 2 + 1 older")
+            .forEach { assertTrue(it in text, "missing '$it'") }
+        // The claim reason is in the summary box now, not a "Claim / defect" heading under the table.
+        assertTrue("Claim / defect Bill INV-322" !in text)
+    }
+
+    @Test
+    fun adviceImagesAreShrunkAndAppendedAsPages() {
+        // A large phone-camera-sized picture is stored as a small JPEG at most MAX_EDGE on its long edge.
+        val photo = java.awt.image.BufferedImage(4000, 3000, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
+            createGraphics().apply { color = java.awt.Color(40, 90, 160); fillRect(0, 0, 4000, 3000); color = java.awt.Color.WHITE; fillRect(400, 400, 3000, 1200); dispose() }
+        }
+        val picked = File(out, "cheque.png").also { ImageIO.write(photo, "png", it) }
+        val stored = com.ota.desktop.data.AdviceImages.normalize(picked.readBytes())!!
+        val read = ImageIO.read(stored.inputStream())
+        assertEquals(1600 to 1200, read.width to read.height)
+        assertEquals(null, com.ota.desktop.data.AdviceImages.normalize("not an image".toByteArray()))
+
+        val advice = PaymentAdvice(
+            id = "a7", adviceNo = "26270007", payDate = LocalDate.of(2027, 1, 2), buyer = "Ram Traders", supplier = "Shiv Mills",
+            mode = PaymentMode.CHEQUE, reference = "004512", balanceAmount = null, balanceSide = null, remarks = "",
+            lines = listOf(AdviceLine("l1", Bill("b1", "INV-1", LocalDate.of(2026, 12, 1), 1000.0), LineAmounts(paid = 1000.0)))
+        )
+        val file = AdvicePdf.write(advice, File(out, "advice-with-image.pdf"), images = listOf(stored, stored))
+        val (text, pages) = render(file)
+        assertEquals(3, pages)
+        assertTrue("Attachment 2 of 2 (Cheque 004512)" in text.replace(Regex("\\s+"), " "), text)
+        assertTrue(file.length() < 400_000, "advice PDF is ${file.length()} bytes")
+        Loader.loadPDF(file).use { doc ->
+            val resources = doc.getPage(1).resources
+            assertEquals(1, resources.xObjectNames.count { resources.getXObject(it) is PDImageXObject })
+        }
+    }
+
+    @Test
     fun statementPdfIsSmallAndShowsOpenBalances() {
         val date = LocalDate.of(2026, 12, 29)
         val rows = listOf(14L, 33L, 54L, 72L, 95L, 116L).mapIndexed { index, days ->

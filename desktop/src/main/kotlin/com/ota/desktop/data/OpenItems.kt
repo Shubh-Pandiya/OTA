@@ -41,7 +41,7 @@ object OpenItems {
         val orders = c.query("select id from orders where not deleted and order_no <> ''") { it.getString(1) }.toHashSet()
         val bills = c.query("select id, amount from bills where not deleted") { it.getString(1) to it.dbl("amount") }.toMap()
         val settled = c.query(
-            "select l.bill_id, sum(l.paid + coalesce(l.cd_amount, 0) + coalesce(l.goods_return, 0) + coalesce(l.rate_diff, 0) + coalesce(l.claim, 0)) " +
+            "select l.bill_id, sum(l.paid + coalesce(l.cd_amount, 0) + coalesce(l.goods_return, 0) + coalesce(l.rate_diff, 0) + coalesce(l.claim, 0) + coalesce(l.other, 0)) " +
                 "from advice_lines l join payment_advices a on a.id = l.advice_id where not l.deleted and not a.deleted group by l.bill_id"
         ) { it.getString(1) to it.getDouble(2) }.toMap()
         val links = c.query("select id, order_id, bill_id from order_bills where not deleted") { OpenRecords.Link(it.getString(1), it.getString(2), it.getString(3)) }

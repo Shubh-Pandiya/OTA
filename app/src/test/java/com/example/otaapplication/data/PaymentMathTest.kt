@@ -59,6 +59,25 @@ class PaymentMathTest {
     }
 
     @Test
+    fun othersSettlesAndAnOlderBillDefaultsToIt() {
+        val totals = AdviceTotals.of(listOf(LineAmounts(paid = 900.0, other = 123.0, otherNote = "Older bill settlement"), LineAmounts(paid = 50.0)))
+        assertEquals(123.0, totals.other, 0.0)
+        assertEquals(1_073.0, totals.settled, 0.0)
+
+        val bill = Bill("b101", "101", null, 4_000.0, cdPercent = 2.0)
+        // A part-settled bill gets its leftover as Others, without taking the cash discount again.
+        val older = LineAmounts.suggested(PairBill(bill, settledElsewhere = 3_877.0, mixedParties = false))
+        assertEquals(123.0, older.other!!, 0.0)
+        assertEquals(LineAmounts.OLDER_BILL_NOTE, older.otherNote)
+        assertEquals(0.0, older.paid, 0.0)
+        assertNull(older.cdAmount)
+        val fresh = LineAmounts.suggested(PairBill(bill, settledElsewhere = 0.0, mixedParties = false))
+        assertEquals(3_920.0, fresh.paid, 0.0)
+        assertEquals(80.0, fresh.cdAmount!!, 0.0)
+        assertNull(fresh.other)
+    }
+
+    @Test
     fun billLinesTotal() {
         val items = listOf(
             com.example.otaapplication.OrderItem(quantity = "25.5", rate = "120", unit = "M"),

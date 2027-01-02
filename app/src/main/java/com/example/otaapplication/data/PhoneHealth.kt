@@ -42,7 +42,7 @@ class PhoneHealth(
             buildMap { while (c.moveToNext()) put(c.getString(0), if (c.isNull(1)) null else c.getDouble(1)) }
         }
         val settled = db.rawQuery(
-            "SELECT l.bill_id, SUM(l.paid + COALESCE(l.cd_amount, 0) + COALESCE(l.goods_return, 0) + COALESCE(l.rate_diff, 0) + COALESCE(l.claim, 0)) " +
+            "SELECT l.bill_id, SUM(l.paid + COALESCE(l.cd_amount, 0) + COALESCE(l.goods_return, 0) + COALESCE(l.rate_diff, 0) + COALESCE(l.claim, 0) + COALESCE(l.other, 0)) " +
                 "FROM advice_lines l JOIN payment_advices a ON a.id = l.advice_id WHERE l.is_deleted = 0 AND a.is_deleted = 0 GROUP BY l.bill_id",
             null
         ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getDouble(1)) } }

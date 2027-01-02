@@ -10,9 +10,21 @@ import java.time.LocalDate
 
 /** Bill columns and helpers shared by the order and payment repositories. */
 internal object BillSql {
-    /** What a bill's advices settle: paid + cash discount + goods return + rate difference + claim. */
+    /** What a bill's advices settle: paid + cash discount + goods return + rate difference + claim + others. */
     private const val LINE_SETTLED =
-        "l.paid + COALESCE(l.cd_amount, 0) + COALESCE(l.goods_return, 0) + COALESCE(l.rate_diff, 0) + COALESCE(l.claim, 0)"
+        "l.paid + COALESCE(l.cd_amount, 0) + COALESCE(l.goods_return, 0) + COALESCE(l.rate_diff, 0) + COALESCE(l.claim, 0) + COALESCE(l.other, 0)"
+
+    /** [LINE_SETTLED] for an advice line table aliased [alias]. */
+    fun lineSettled(alias: String): String = LINE_SETTLED.replace("l.", "$alias.")
+
+    /**
+     * What advices before the one of line `l` settled on its bill: dated earlier, or the same day
+     * with a lower number. Used by the advice PDF's "Older bills settled".
+     */
+    val EARLIER_SETTLED = """(SELECT COALESCE(SUM(${lineSettled("e")}), 0)
+            FROM advice_lines e JOIN payment_advices ea ON ea.id = e.advice_id JOIN payment_advices me ON me.id = l.advice_id
+            WHERE e.bill_id = l.bill_id AND e.advice_id <> l.advice_id AND e.is_deleted = 0 AND ea.is_deleted = 0
+              AND (COALESCE(ea.pay_date, ''), ea.advice_no) < (COALESCE(me.pay_date, ''), me.advice_no))"""
 
     private const val LIVE_LINES = """FROM advice_lines l JOIN payment_advices a ON a.id = l.advice_id
             WHERE l.bill_id = b.id AND l.is_deleted = 0 AND a.is_deleted = 0"""

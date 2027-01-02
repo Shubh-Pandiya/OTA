@@ -8,6 +8,7 @@ import com.example.otaapplication.data.BalanceSide
 import com.example.otaapplication.data.Bill
 import com.example.otaapplication.data.BillPayment
 import com.example.otaapplication.data.ChequeDetails
+import com.example.otaapplication.data.LineAmounts
 import com.example.otaapplication.data.PairBill
 import com.example.otaapplication.data.PartyMatch
 import com.example.otaapplication.data.PaymentAdvice
@@ -61,8 +62,9 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
     /**
      * Saves a new advice under [adviceNo] (the FY number the cloud allocated, or blank when offline:
      * "Pending number", numbered by the next sync before it uploads) or replaces an existing one.
+     * Images picked for a new advice wait under [imageDraftKey] (see [AdviceImages.newDraftKey]).
      */
-    fun save(draft: AdviceDraft, adviceNo: String = AdviceNumber.PENDING): PaymentAdvice {
+    fun save(draft: AdviceDraft, adviceNo: String = AdviceNumber.PENDING, imageDraftKey: String? = null): PaymentAdvice {
         require(draft.lines.isNotEmpty()) { "Add at least one bill" }
         require(draft.lines.map { it.first }.toSet().size == draft.lines.size) { "A bill can appear only once on an advice" }
         if (draft.mode == PaymentMode.CHEQUE) draft.chequeDetails.problem()?.let { throw IllegalArgumentException(it) }
@@ -76,6 +78,8 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
             }
             write(id, adviceNo, draft)
         }
+        imageDraftKey?.let { AdviceImages.adopt(it, id) }
+        AdviceImages.retain(id, draft.images)
         onChange()
         return advice(id)!!
     }
@@ -88,17 +92,17 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
         val cheque = draft.chequeDetails.takeIf { draft.mode == PaymentMode.CHEQUE }?.toJson()?.let { Json(it.toString()) }
         if (newNo == null) {
             c.update(
-                "update payment_advices set pay_date = ?, buyer = ?, supplier = ?, mode = ?, reference = ?, balance = ?, balance_side = ?, remarks = ?, cheque_details = ?, " +
+                "update payment_advices set pay_date = ?, buyer = ?, supplier = ?, mode = ?, reference = ?, balance = ?, balance_side = ?, remarks = ?, cheque_details = ?, images = ?, " +
                     "deleted = false, client_updated_at = ?, sync_pending = true where id = ?::uuid",
                 draft.payDate, SearchText.firstLine(draft.buyer), SearchText.firstLine(draft.supplier), draft.mode.name, draft.reference.trim(),
-                balance, side, draft.remarks.trim(), cheque, now, id
+                balance, side, draft.remarks.trim(), cheque, draft.images.joinToString(","), now, id
             )
         } else {
             c.update(
-                "insert into payment_advices (id, advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks, cheque_details, deleted, client_updated_at, sync_pending) " +
-                    "values (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, true)",
+                "insert into payment_advices (id, advice_no, pay_date, buyer, supplier, mode, reference, balance, balance_side, remarks, cheque_details, images, deleted, client_updated_at, sync_pending) " +
+                    "values (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, true)",
                 id, newNo, draft.payDate, SearchText.firstLine(draft.buyer), SearchText.firstLine(draft.supplier), draft.mode.name, draft.reference.trim(),
-                balance, side, draft.remarks.trim(), cheque, now
+                balance, side, draft.remarks.trim(), cheque, draft.images.joinToString(","), now
             )
         }
         val live = c.query("select bill_id from advice_lines where advice_id = ?::uuid and not deleted", id) { it.id("bill_id") }.toMutableSet()
@@ -108,14 +112,15 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
             val lineId = SyncIds.adviceLine(id, billId)
             val lineAt = nextEditTime(c.one("select client_updated_at from advice_lines where id = ?::uuid", lineId) { it.getLong(1) })
             c.update(
-                "insert into advice_lines (id, advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note, deleted, client_updated_at, sync_pending) " +
-                    "values (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, false, ?, true) on conflict (id) do update set paid = excluded.paid, " +
+                "insert into advice_lines (id, advice_id, bill_id, paid, cd_percent, cd_amount, goods_return, rate_diff, claim, claim_note, other, other_note, deleted, client_updated_at, sync_pending) " +
+                    "values (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, true) on conflict (id) do update set paid = excluded.paid, " +
                     "cd_percent = excluded.cd_percent, cd_amount = excluded.cd_amount, goods_return = excluded.goods_return, rate_diff = excluded.rate_diff, " +
-                    "claim = excluded.claim, claim_note = excluded.claim_note, " +
+                    "claim = excluded.claim, claim_note = excluded.claim_note, other = excluded.other, other_note = excluded.other_note, " +
                     "deleted = false, client_updated_at = excluded.client_updated_at, sync_pending = true",
                 lineId, id, billId, PaymentMath.round2(a.paid), a.cdPercent, a.cdAmount?.let(PaymentMath::round2),
                 a.goodsReturn?.let(PaymentMath::round2), a.rateDiff?.let(PaymentMath::round2), a.claim?.let(PaymentMath::round2),
-                a.claimNote.trim().takeIf { a.claim != null }.orEmpty(), lineAt
+                a.claimNote.trim().takeIf { a.claim != null }.orEmpty(), a.other?.let(PaymentMath::round2),
+                a.otherNote.trim().take(LineAmounts.OTHER_NOTE_MAX).takeIf { a.other != null }.orEmpty(), lineAt
             )
             live -= billId
             // Re-upload the bill too: the cloud may have purged it since it was last sent. Unedited, it
@@ -131,23 +136,28 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
             val numbered = c.one("select advice_no <> '' from payment_advices where id = ?::uuid", adviceId) { it.getBoolean(1) } ?: return@tx false
             Deletions.delete(c, "payment_advices", adviceId, queue = numbered)
         }
-        if (deleted) onChange()
+        if (deleted) { AdviceImages.retain(adviceId, emptyList()); onChange() }
         return deleted
     }
 
+    /** Drops image folders of advices that are gone (deleted on another device, or test data reset). */
+    fun pruneImages() = AdviceImages.prune(db.read { c -> c.query("select id from payment_advices") { it.id() }.toSet() })
+
     fun advice(adviceId: String): PaymentAdvice? = db.read { c ->
         val lines = c.query(
-            """select ${BillSql.COLUMNS}, l.id as line_id, l.paid, l.cd_percent as l_cdp, l.cd_amount as l_cda, l.goods_return, l.rate_diff, l.claim, l.claim_note
+            """select ${BillSql.COLUMNS}, l.id as line_id, l.paid, l.cd_percent as l_cdp, l.cd_amount as l_cda, l.goods_return, l.rate_diff, l.claim, l.claim_note, l.other, l.other_note,
+                 ${BillSql.EARLIER_SETTLED}
                from advice_lines l join bills b on b.id = l.bill_id
                where l.advice_id = ?::uuid and not l.deleted order by b.bill_date nulls last, b.bill_no""",
             adviceId
-        ) { AdviceLine(it.id("line_id"), it.toBill(), LocalSyncTable.lineAmounts(it, cdPercent = "l_cdp", cdAmount = "l_cda")) }
+        ) { AdviceLine(it.id("line_id"), it.toBill(), LocalSyncTable.lineAmounts(it, cdPercent = "l_cdp", cdAmount = "l_cda"), PaymentMath.round2(it.dbl("earlier_settled") ?: 0.0)) }
         c.one("select * from payment_advices where id = ?::uuid and not deleted", adviceId) {
             PaymentAdvice(
                 id = adviceId, adviceNo = it.str("advice_no"), payDate = it.date("pay_date") ?: LocalDate.now(),
                 buyer = it.str("buyer"), supplier = it.str("supplier"), mode = PaymentMode.parse(it.str("mode")), reference = it.str("reference"),
                 balanceAmount = it.dbl("balance"), balanceSide = BalanceSide.parse(it.strOrNull("balance_side")), remarks = it.str("remarks"), lines = lines,
-                chequeDetails = ChequeDetails.fromStorage(it.strOrNull("cheque_details"))
+                chequeDetails = ChequeDetails.fromStorage(it.strOrNull("cheque_details")),
+                images = AdviceImages.split(it.strOrNull("images"))
             )
         }
     }
@@ -187,7 +197,7 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
 
     fun advicesForBill(billId: String): List<BillPayment> = db.read { c ->
         c.query(
-            """select a.id, a.advice_no, a.pay_date, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note
+            """select a.id, a.advice_no, a.pay_date, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note, l.other, l.other_note
                from advice_lines l join payment_advices a on a.id = l.advice_id
                where l.bill_id = ?::uuid and not l.deleted and not a.deleted order by a.pay_date, a.advice_no""",
             billId
@@ -198,7 +208,7 @@ class PaymentStore(private val db: Db, private val onChange: () -> Unit = {}) {
     fun settlements(billIds: Collection<String>): List<PaymentHabits.Payment> = billIds.distinct().chunked(500).flatMap { chunk ->
         db.read { c ->
             c.query(
-                """select l.bill_id, a.pay_date, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note
+                """select l.bill_id, a.pay_date, l.paid, l.cd_percent, l.cd_amount, l.goods_return, l.rate_diff, l.claim, l.claim_note, l.other, l.other_note
                    from advice_lines l join payment_advices a on a.id = l.advice_id
                    where l.bill_id in (${chunk.joinToString(",") { "?::uuid" }}) and not l.deleted and not a.deleted""",
                 *chunk.toTypedArray()

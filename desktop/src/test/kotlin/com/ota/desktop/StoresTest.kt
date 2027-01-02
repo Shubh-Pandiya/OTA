@@ -167,6 +167,40 @@ class StoresTest {
     }
 
     @Test
+    fun othersSettlesAnOlderBillAndImagesStayWithTheAdvice() {
+        val bill = orders.saveBill(null, "INV-101", BillDetails(billDate = day.minusDays(60), amount = 4000.0, buyer = "Ram Traders", supplier = "Shiv Mills"), emptyList())
+        fun draft(date: LocalDate, amounts: LineAmounts, images: List<String> = emptyList()) = AdviceDraft(
+            payDate = date, buyer = "Ram Traders", supplier = "Shiv Mills", mode = PaymentMode.CHEQUE, reference = "", balanceAmount = null,
+            balanceSide = null, remarks = "", lines = listOf(bill.id to amounts), images = images
+        )
+        val first = payments.save(draft(day.minusDays(30), LineAmounts(paid = 3877.0)), "26270001")
+        assertEquals(123.0, orders.bill(bill.id)!!.let { it.amount!! - it.settled }, 0.001)
+
+        // The short payment is settled later as "Others" on a new advice, with a picture picked before saving.
+        val key = com.ota.desktop.data.AdviceImages.newDraftKey()
+        val photo = java.awt.image.BufferedImage(40, 20, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val picked = java.io.File.createTempFile("cheque", ".png").apply { deleteOnExit(); javax.imageio.ImageIO.write(photo, "png", this) }
+        val image = com.ota.desktop.data.AdviceImages.import(key, picked)
+        val later = payments.save(draft(day, LineAmounts(other = 123.0, otherNote = LineAmounts.OLDER_BILL_NOTE), listOf(image)), "26270002", imageDraftKey = key)
+        assertEquals(PaymentStatus.PAID, orders.bill(bill.id)!!.status)
+        val line = payments.advice(later.id)!!.lines.single()
+        assertEquals(123.0, line.amounts.other)
+        assertEquals("Older bill settlement", line.amounts.otherNote)
+        assertEquals(3877.0, line.earlier, 0.001)
+        assertTrue(line.olderBill)
+        assertFalse(payments.advice(first.id)!!.lines.single().olderBill)
+        assertEquals(listOf(image), payments.advice(later.id)!!.images)
+        assertTrue(com.ota.desktop.data.AdviceImages.file(later.id, image).isFile)
+        assertFalse(com.ota.desktop.data.AdviceImages.dir(key).exists())
+
+        // Removing the image on edit drops its file; deleting the advice reopens the balance.
+        payments.save(draft(day, LineAmounts(other = 123.0)).copy(id = later.id), "26270002")
+        assertFalse(com.ota.desktop.data.AdviceImages.dir(later.id).exists())
+        payments.delete(later.id)
+        assertEquals(123.0, orders.bill(bill.id)!!.let { it.amount!! - it.settled }, 0.001)
+    }
+
+    @Test
     fun billNumbersBelongToTheSupplierAndFinancialYear() {
         val shiv = numbered()
         val arvind = numbered(order(supplier = "Arvind Ltd"))

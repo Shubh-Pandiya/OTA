@@ -352,7 +352,8 @@ object ConflictView {
         is AdviceLineValue -> value.amounts.let { a ->
             listOf(
                 "Paid (₹)" to money(a.paid), "CD %" to number(a.cdPercent), "CD (₹)" to money(a.cdAmount),
-                "Goods return (₹)" to money(a.goodsReturn), "Rate diff (₹)" to money(a.rateDiff), "Claim (₹)" to money(a.claim), "Claim note" to a.claimNote
+                "Goods return (₹)" to money(a.goodsReturn), "Rate diff (₹)" to money(a.rateDiff), "Claim (₹)" to money(a.claim), "Claim note" to a.claimNote,
+                "Others (₹)" to money(a.other), "Others remark" to a.otherNote
             )
         }
         is LinkValue -> listOf("Bill on order" to "Linked")
