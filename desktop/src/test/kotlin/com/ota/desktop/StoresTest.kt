@@ -175,6 +175,11 @@ class StoresTest {
         )
         val first = payments.save(draft(day.minusDays(30), LineAmounts(paid = 3877.0)), "26270001")
         assertEquals(123.0, orders.bill(bill.id)!!.let { it.amount!! - it.settled }, 0.001)
+        // An advice still waiting for its number counts as the latest of its day, never as earlier.
+        val pending = payments.save(draft(day.minusDays(30), LineAmounts(other = 23.0)), "")
+        assertEquals(0.0, payments.advice(first.id)!!.lines.single().earlier, 0.001)
+        assertEquals(3877.0, payments.advice(pending.id)!!.lines.single().earlier, 0.001)
+        payments.delete(pending.id)
 
         // The short payment is settled later as "Others" on a new advice, with a picture picked before saving.
         val key = com.ota.desktop.data.AdviceImages.newDraftKey()

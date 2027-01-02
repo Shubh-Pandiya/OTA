@@ -57,12 +57,13 @@ object BillSql {
 
     /**
      * What advices before the one of line `l` settled on its bill: dated earlier, or the same day with
-     * a lower number. Used by the advice PDF's "Older bills settled".
+     * a lower number (an advice still waiting for its number counts as the latest that day). Used by the
+     * advice PDF's "Older bills settled".
      */
     val EARLIER_SETTLED = """(select coalesce(sum(${LINE_SETTLED.replace("l.", "e.")}), 0)
         from advice_lines e join payment_advices ea on ea.id = e.advice_id join payment_advices me on me.id = l.advice_id
         where e.bill_id = l.bill_id and e.advice_id <> l.advice_id and not e.deleted and not ea.deleted
-          and (coalesce(ea.pay_date, '-infinity'::date), ea.advice_no) < (coalesce(me.pay_date, '-infinity'::date), me.advice_no)) as earlier_settled"""
+          and (coalesce(ea.pay_date, '-infinity'::date), ea.advice_no = '', ea.advice_no) < (coalesce(me.pay_date, '-infinity'::date), me.advice_no = '', me.advice_no)) as earlier_settled"""
 
     /** Settled by advices other than the one bound to the single `?::text` parameter. */
     const val SETTLED_EXCLUDING = "(select coalesce(sum($LINE_SETTLED), 0) $LIVE_LINES and a.id::text <> ?) as settled_elsewhere"

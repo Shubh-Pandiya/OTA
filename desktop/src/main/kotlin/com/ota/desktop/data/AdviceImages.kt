@@ -68,6 +68,16 @@ object AdviceImages {
         from.deleteRecursively()
     }
 
+    /** Copies the advice's images into a new draft folder (for a copy of the advice); returns its key and the new ids. */
+    fun copyToDraft(adviceId: String, ids: List<String>): Pair<String, List<String>> {
+        val key = newDraftKey()
+        val copied = ids.mapNotNull { id ->
+            val from = file(adviceId, id).takeIf { it.isFile } ?: return@mapNotNull null
+            UUID.randomUUID().toString().also { from.copyTo(file(key, it).apply { parentFile.mkdirs() }) }
+        }
+        return key to copied
+    }
+
     /**
      * Removes the folders of advices no longer on this laptop (deleted here or elsewhere, or reset).
      * Folders of advices still being written are kept for a day.

@@ -125,6 +125,35 @@ class EditConflictSyncTest {
     }
 
     @Test
+    fun copyMineKeepsTheAdvicesLocalImages() = runBlocking {
+        val bill = a.orders.saveBill(null, "INV-9", com.example.otaapplication.data.BillDetails(billDate = day, amount = 1000.0, buyer = "Ram Traders", supplier = "Shiv Mills"), emptyList())
+        fun draft(remarks: String, id: String? = null, images: List<String> = emptyList()) = com.example.otaapplication.data.AdviceDraft(
+            id = id, payDate = day, buyer = "Ram Traders", supplier = "Shiv Mills", mode = com.example.otaapplication.data.PaymentMode.CHEQUE,
+            reference = "", balanceAmount = null, balanceSide = null, remarks = remarks, images = images,
+            lines = listOf(bill.id to com.example.otaapplication.data.LineAmounts(paid = 1000.0))
+        )
+        val id = a.payments.save(draft("")).id
+        assertNull(a.engine.sync().error)
+        assertNull(b.engine.sync().error)
+        a.payments.save(draft("from A", id))
+        val photo = java.io.File.createTempFile("cheque", ".png").apply {
+            deleteOnExit(); javax.imageio.ImageIO.write(java.awt.image.BufferedImage(30, 20, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", this)
+        }
+        val image = com.ota.desktop.data.AdviceImages.import(id, photo)
+        b.payments.save(draft("from B", id, listOf(image)))
+        a.engine.sync()
+        assertEquals(1, b.engine.sync().conflicts)
+
+        b.engine.resolveConflict(id, Choice.COPY_MINE)
+        assertNull(b.engine.sync().error)
+        val copy = b.payments.search().single { it.id != id }.let { b.payments.advice(it.id)!! }
+        assertEquals("from B", copy.remarks)
+        assertEquals(1, copy.images.size)
+        assertTrue(com.ota.desktop.data.AdviceImages.file(copy.id, copy.images.single()).isFile, "the copy keeps this laptop's cheque image")
+        assertTrue(cloud.table("payment_advices").values.none { it.has("images") }, "images never sync")
+    }
+
+    @Test
     fun keepTheirsDropsMyEdit() = runBlocking {
         val id = shared()
         a.orders.update(id, a.orders.get(id)!!.data.copy(remarks = "from A"))

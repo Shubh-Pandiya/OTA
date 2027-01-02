@@ -83,13 +83,17 @@ class LocalRecords(private val db: Db, private val orders: OrderStore, private v
                     .mapNotNull { EditRecords.decode(it.table, it.values!!) as? AdviceLineValue }
                     .filter { orders.bill(it.billId) != null }
                 if (lines.isEmpty()) return null
+                // Cheque images never sync: the copy takes this laptop's files before the original row can go.
+                val images = db.read { c -> c.one("select images from ${local(table)} where id = ?::uuid", root.id) { AdviceImages.split(it.getString(1)) } }.orEmpty()
+                val (imageKey, imageIds) = AdviceImages.copyToDraft(root.id, images)
                 payments.save(
                     AdviceDraft(
                         payDate = value.payDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now(),
                         buyer = value.buyer, supplier = value.supplier, mode = PaymentMode.parse(value.mode), reference = value.reference,
                         balanceAmount = value.balanceAmount, balanceSide = BalanceSide.parse(value.balanceSide), remarks = value.remarks,
-                        lines = lines.map { it.billId to it.amounts }, chequeDetails = value.chequeDetails
-                    )
+                        lines = lines.map { it.billId to it.amounts }, images = imageIds, chequeDetails = value.chequeDetails
+                    ),
+                    imageDraftKey = imageKey
                 )
                 "your version is saved as a new payment advice and gets its number on the next sync."
             }
