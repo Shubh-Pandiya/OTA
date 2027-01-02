@@ -1,6 +1,11 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.41
+- Payment advices have an "Others" amount with a short remark, for example "Older bill settlement". It counts towards the bill's payment everywhere.
+- Adding a bill that was paid short on an earlier advice fills in its remaining balance as Others, and the advice PDF lists it under "Older bills settled".
+- On the advice PDF, the claim / defect reason and the Others remark now appear in the summary box at the bottom right.
+
 2.0.40
 - Share a PDF to OTA from another app to open its saved order, bill or payment advice.
 - Share a supplier's invoice PDF or photo to find a saved bill, or check the scan before adding a new one.
