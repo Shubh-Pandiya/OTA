@@ -1,6 +1,12 @@
 # What's new in each desktop release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+1.18.6
+- Payment advices have an "Others" amount with a short remark, for example "Older bill settlement". It counts towards the bill's payment everywhere.
+- Adding a bill that was paid short on an earlier advice fills in its remaining balance as Others, and the advice PDF lists it under "Older bills settled".
+- On the advice PDF, the claim / defect reason and the Others remark now appear in the summary box at the bottom right.
+- Attach cheque or payment photos while creating or editing an advice. They print as extra pages of the advice PDF and stay on this laptop only.
+
 1.18.5
 - Switching between Orders, Bills and Advices on buyer and supplier pages no longer jumps down the list. The tabs stay pinned once you scroll past the summary.
 
