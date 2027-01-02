@@ -48,7 +48,7 @@ object BillScanParser {
     private val otherDate = Regex("""(?i)\b(?:due|lr|l/r|challan|dispatch|despatch|delivery|order|e-way\s+bill)\s+(?:date|dt|dated)\b""")
     private val gstRegex = Regex("""(?i)\b(c|s|i|ut)?\s?gst\b[^%\d\n]{0,14}(\d{1,2}(?:\.\d{1,2})?)\s*%""")
     private val percentRegex = Regex("""(\d{1,2}(?:\.\d{1,2})?)\s*%""")
-    private val discountRegex = Regex("""(?i)\b(discount|disc\b|disc\.|c\.\s?d\b|cash\s+disc)""")
+    private val discountRegex = Regex("""(?i)\b(discount|disc\b|disc\.|c\.\s?d\b|cash\s+disc|less\s*:?\s*t\.\s*d\b)""")
     private val cashDiscountRegex = Regex("""(?i)\b(cash|c\.\s?d\b|cd\b)""")
     private val numberToken = Regex("""^[₹]?(\d{1,3}(?:,\d{2,3})+|\d+)(\.\d+)?$""")
     private val nonItemRow = Regex(
@@ -64,7 +64,7 @@ object BillScanParser {
     )
     private val notAmountTotal = Regex("""(?i)\b(sub\s*total|taxable|total\s+(qty|quantity|pcs|mtrs?|meters?|tax|gst|disc(?:ount)?|items?)|before\s+tax)\b""")
     private val columnBreak = Regex("""\s{2,}""")
-    private fun cells(row: String) = row.trim().split(columnBreak)
+    internal fun cells(row: String) = row.trim().split(columnBreak)
 
     fun parse(rows: List<String>, today: LocalDate = LocalDate.now(), profile: ScanProfile? = null): Result {
         val clean = rows.map { it.replace("\t", "  ").replace('\u00a0', ' ').trim() }.filter { it.isNotEmpty() }
@@ -220,7 +220,7 @@ object BillScanParser {
     fun gst(rows: List<String>): Double? = gstReading(rows).rate
 
     private data class GstReading(val rate: Double?, val hasEvidence: Boolean)
-    private val taxColumn = Regex("""(?i)^(igst|cgst|sgst|utgst|gst)\s*(?:rate(?:\s*\(%\))?|\(?%\)?)$""")
+    private val taxColumn = Regex("""(?i)^((?:ut|i|c|s)?\s*gst)\s*(?:rate(?:\s*\(%\))?|\(?%\)?)$""")
 
     private fun gstReading(rows: List<String>): GstReading {
         val rates = mutableMapOf<String, MutableSet<Double>>()
@@ -238,7 +238,7 @@ object BillScanParser {
             }
             if (cells.size == columns.size && cells.all { numbers(it).size == 1 }) {
                 columns.forEachIndexed { i, match ->
-                    if (match != null) add(match.groupValues[1].lowercase(), numbers(cells[i]).single().value)
+                    if (match != null) add(match.groupValues[1].filterNot(Char::isWhitespace).lowercase(), numbers(cells[i]).single().value)
                 }
             } else columns = emptyList()
             for (m in gstRegex.findAll(row)) {
@@ -342,21 +342,36 @@ object BillScanParser {
 
     fun items(rows: List<String>): List<OrderItem> = items(rows, null).map { it.item }
 
+    private val continuation = Regex("""^/\s+\p{L}""")
+    private val commaDecimalRate = Regex("""^\d{1,3},\d{2}$""")
+
     internal fun items(rows: List<String>, profile: ScanProfile?): List<ItemRead> {
         var table: ItemTable? = null
+        var followsItem = false
         val read = mutableListOf<ItemRead>()
         for (row in rows) {
             val cells = cells(row)
             val header = itemTable(cells)
             if (header != null) {
                 table = header
+                followsItem = false
                 continue
             }
             if (nonItemRow.containsMatchIn(row)) {
                 table = null
+                followsItem = false
                 continue
             }
-            val line = table?.read(cells, profile) ?: item(row, profile) ?: continue
+            if (table != null && followsItem && cells.size == 1 && continuation.containsMatchIn(cells.single())) {
+                val previous = read.last()
+                val raw = "${previous.rawParticulars} ${cells.single()}"
+                val particulars = profile?.particulars?.get(ScanProfile.key(raw)) ?: raw
+                read[read.lastIndex] = previous.copy(item = previous.item.copy(particulars = particulars), rawParticulars = raw)
+                continue
+            }
+            val line = table?.read(cells, profile) ?: item(row, profile)
+            followsItem = line != null && table != null
+            if (line == null) continue
             read += line.copy(item = line.item.copy(serialNo = (read.size + 1).toString()))
         }
         return read
@@ -370,31 +385,40 @@ object BillScanParser {
             if (cells.size != size) return null
             val qtyTokens = tokens(cells[qty])
             val quantity = itemNums(qtyTokens).singleOrNull()?.value?.takeIf { it > 0 } ?: return null
-            val price = money(cells[rate])?.takeIf { it > 0 } ?: return null
+            val printedRate = cells[rate]
             val value = money(cells[amount]) ?: return null
             val particulars = cells[description].takeIf { it.count(Char::isLetter) >= 3 } ?: return null
             val unitWord = cells.getOrNull(unit)?.trimEnd('.') ?: unitWordAt(qtyTokens, 0)
-            val gross = quantity * price
-            val deduction = cells.getOrNull(discount)?.let {
-                if (it == "-" || it == "—") return@let 0.0
-                if (discountPercent || it.endsWith('%')) {
-                    val percent = it.removeSuffix("%").trim().toDoubleOrNull()?.takeIf { n -> n in 0.0..100.0 } ?: return null
-                    gross * percent / 100
-                } else money(it) ?: return null
-            } ?: 0.0
-            if (deduction > gross || !amountFits(gross - deduction, value)) return null
-            return itemRead(particulars, quantity, price, unitWord, unitOf(unitWord, profile), profile, deduction.takeIf { it > 0 })
+            val discountText = cells.getOrNull(discount)?.takeUnless { it == "-" || it == "—" }
+            val isPercent = discountPercent || discountText?.endsWith('%') == true
+            val printedDiscount = when {
+                discountText == null -> 0.0
+                isPercent -> discountText.removeSuffix("%").trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 } ?: return null
+                else -> money(discountText) ?: return null
+            }
+            fun readPrice(price: Double?, exact: Boolean): ItemRead? {
+                if (price == null || price <= 0) return null
+                val gross = quantity * price
+                val deduction = if (isPercent) gross * printedDiscount / 100 else printedDiscount
+                val net = gross - deduction
+                val fits = if (exact) abs(PaymentMath.round2(net) - value) < 0.005 else amountFits(net, value)
+                if (deduction > gross || !fits) return null
+                return itemRead(particulars, quantity, price, unitWord, unitOf(unitWord, profile), profile, deduction.takeIf { it > 0 })
+            }
+            return readPrice(money(printedRate), exact = false)
+                ?: printedRate.takeIf(commaDecimalRate::matches)?.replace(',', '.')?.toDoubleOrNull()
+                    ?.let { readPrice(it, exact = true) }
         }
     }
 
     private fun itemTable(cells: List<String>): ItemTable? {
         fun column(pattern: String) = cells.indexOfFirst { Regex(pattern, RegexOption.IGNORE_CASE).matches(it.trimEnd('.')) }
-        val description = column("""description(?:\s+of\s+(?:goods|items))?|particulars|item(?:\s+name)?|product""")
+        val description = column("""description(?:\s+of\s+(?:goods|items))?|particulars|item(?:\s+name)?|product|material""")
         val qty = column("""qty|quantity""")
-        val rate = column("""rate(?:\s+per\s+unit)?|unit\s+(?:price|rate)|price""")
-        val amount = column("""(?:net\s+)?amount|taxable\s+(?:value|amount)|value""")
+        val rate = column("""(?:basic\s+)?rate(?:\s+per\s+unit)?|unit\s+(?:price|rate)|price""")
+        val amount = column("""(?:(?:net|line)\s+)?amount|taxable\s+(?:value|amount)|value""")
         if (minOf(description, qty, rate, amount) < 0) return null
-        val unit = column("""uom|unit|units|per""")
+        val unit = column("""uom|uqc|unit|units|per""")
         val discount = column("""disc(?:ount)?\.?(?:\s*(?:amt|amount|\(?%\)?))?""")
         return ItemTable(cells.size, description, qty, unit, rate, amount, discount, cells.getOrNull(discount)?.contains('%') == true)
     }

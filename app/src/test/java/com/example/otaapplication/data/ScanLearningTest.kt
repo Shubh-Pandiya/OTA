@@ -81,6 +81,19 @@ class ScanLearningTest {
     }
 
     @Test
+    fun readsExplicitSellerGstinWithoutLearningTheBuyersGstin() {
+        val buyer = "27ABCDE1234F1Z5"
+        val rows = listOf("Buyer: Demo Garments  Supplier: Kamdhenu Weavers",
+            "GSTIN: $buyer  Seller GSTIN: 24KAM DH123 4K1Z9")
+        val result = ScanLearning.learn(null, "Kamdhenu Weavers", rows, BillScanParser.parse(rows, today), saved)
+        assertEquals("24KAMDH1234K1Z9", result.gstin)
+        val buyerProfile = ScanProfile("Demo Garments", bills = 1, gstins = mapOf(buyer to 1))
+        assertEquals("Kamdhenu Weavers", ScanLearning.supplier(rows, listOf(buyerProfile, result)))
+        assertNull(ScanLearning.supplier(rows, listOf(buyerProfile)))
+        assertNull(ScanLearning.supplier(listOf("Seller GSTIN: unreadable Buyer GSTIN: $buyer"), listOf(buyerProfile)))
+    }
+
+    @Test
     fun mergeKeepsBothPhonesLessonsAndConverges() {
         val base = learned()
         val phoneA = base.copy(bills = 2, unitVotes = base.unitVotes.vote("thn\tT"))

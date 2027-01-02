@@ -122,4 +122,28 @@ class BillScanParserTest {
         assertEquals("280", result.discounts.single().amount)
         assertNull(result.amount)
     }
+
+    @Test
+    fun onlyRecoversACommaDecimalRateWhenThePrintedLineBalances() {
+        val header = "Material  UQC  Qty.  Basic Rate  Line Amount"
+        val items = BillScanParser.items(listOf(
+            header,
+            "Cotton  Than  7  125,50  878.50",
+            "Linen  Pcs  23  212,50  5311.25",
+            "Poplin  Set  8  1,250  10000.00"
+        ))
+        assertEquals(listOf("125.5", "1250"), items.map { it.rate })
+    }
+
+    @Test
+    fun doesNotAppendAContinuationAfterTheItemTableEnds() {
+        val items = BillScanParser.items(listOf(
+            "Material  UQC  Qty  Basic Rate  Line Amount",
+            "Cotton  Than  7  125.00  875.00",
+            "/ Shade Indigo",
+            "Subtotal  875.00",
+            "/ Authorised Signatory"
+        ))
+        assertEquals("Cotton / Shade Indigo", items.single().particulars)
+    }
 }

@@ -19,6 +19,8 @@ object ScanLearning {
     )
 
     private val gstinRegex = Regex("""\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b""")
+    private val labeledGstin = Regex("""\bGSTIN(?:/UIN)?\s*[:#-]?\s*(\d(?:\s?[A-Z0-9]){14})\b""")
+    private val sellerGstinPrefix = Regex("""^(?:SELLER|SUPPLIER)\s+(?=GSTIN\b)""")
     private val notKeywords = setOf(
         "tax", "invoice", "original", "duplicate", "triplicate", "recipient", "transporter", "supplier", "copy", "gstin",
         "state", "code", "phone", "mobile", "email", "mail", "road", "street", "near", "opp", "india", "bill", "memo",
@@ -28,8 +30,25 @@ object ScanLearning {
     /** The header of a bill: rows above the buyer's block (at most 8), where the supplier prints its name. */
     private fun header(rows: List<String>): List<String> = BillScanParser.supplierHeader(rows, 8)
 
-    private fun gstins(rows: List<String>): Set<String> =
-        rows.flatMap { row -> gstinRegex.findAll(row.uppercase()).map { it.value }.toList() }.toSet()
+    private fun gstins(rows: List<String>): Set<String> = buildSet {
+        for (row in rows) {
+            val text = row.uppercase()
+            gstinRegex.findAll(text).forEach { add(it.value) }
+            labeledGstin.findAll(text).mapNotNull(::readLabeledGstin).forEach { add(it) }
+        }
+    }
+
+    private fun readLabeledGstin(match: MatchResult): String? =
+        match.groupValues[1].filterNot(Char::isWhitespace).takeIf(gstinRegex::matches)
+
+    private fun supplierGstins(rows: List<String>, head: List<String>): Set<String> {
+        val labeled = rows.take(8).flatMap(BillScanParser::cells).mapNotNull { cell ->
+            val text = cell.uppercase()
+            sellerGstinPrefix.find(text)?.let { text.substring(it.range.last + 1) }
+        }
+        if (labeled.isEmpty()) return gstins(head)
+        return labeled.mapNotNull { labeledGstin.matchAt(it, 0)?.let(::readLabeledGstin) }.toSet()
+    }
 
     private fun words(rows: List<String>): Set<String> =
         rows.flatMap { it.lowercase().split(Regex("""[^a-z]+""")) }.filter { it.length >= 4 && it !in notKeywords }.toSet()
@@ -40,7 +59,7 @@ object ScanLearning {
      */
     fun supplier(rows: List<String>, profiles: List<ScanProfile>): String? {
         val head = header(rows)
-        val printedGstins = gstins(head)
+        val printedGstins = supplierGstins(rows, head)
         val matches = profiles.filter { it.gstin in printedGstins }.map { it.supplier }.distinct()
         if (matches.isNotEmpty()) return matches.singleOrNull()
         val seen = words(head)
@@ -70,7 +89,7 @@ object ScanLearning {
         return p.copy(
             supplier = supplier,
             bills = p.bills + 1,
-            gstins = p.gstins.vote(gstins(head).singleOrNull()),
+            gstins = p.gstins.vote(supplierGstins(clean, head).singleOrNull()),
             keywords = words(head).take(12).fold(p.keywords) { v, w -> v.vote(w) },
             billNoLabels = p.billNoLabels.vote(billNo),
             dateLabels = p.dateLabels.vote(date?.first),
