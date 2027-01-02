@@ -55,12 +55,13 @@ object DataSet {
      * Saves [mode] as the data set to use and, if it differs from the one this process has open,
      * restarts the app on it. Returns only when no restart is needed.
      */
-    fun switchTo(context: Context, mode: String) {
+    fun switchTo(context: Context, mode: String, restartIntent: Intent? = null) {
         val app = context.applicationContext
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_DATA_MODE, mode).commit()
         if ((mode == OtaAccounts.MODE_TEST) == isTest(app)) return
-        app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { launch ->
-            app.startActivity(Intent.makeRestartActivityTask(launch.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val launch = restartIntent ?: app.packageManager.getLaunchIntentForPackage(app.packageName)
+        launch?.let {
+            app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         }
         Runtime.getRuntime().exit(0)
     }

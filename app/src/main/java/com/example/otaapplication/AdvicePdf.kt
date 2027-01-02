@@ -111,6 +111,7 @@ object AdvicePdf {
         canvas.drawText("Advice No: ${AdviceNumber.display(advice.adviceNo)}", LEFT, 135f, paint)
         paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("Date: ${advice.payDate.format(dateFormat)}", RIGHT, 135f, paint)
+        SharedPdfMarker.draw(canvas, fontRegular, SharedDocumentMatch.Kind.ADVICE, advice.adviceNo)
 
         // ---- Paid by / Paid to: long names wrap in full; both boxes grow to the taller one and everything below moves down.
         val partyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fontRegular; textSize = 11f; typeface = fontRegular }

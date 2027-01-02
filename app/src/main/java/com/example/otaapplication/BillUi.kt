@@ -695,7 +695,7 @@ sealed interface PaymentPage {
     data class BillView(val billId: String) : PaymentPage
     /** New bill (entered from the paper bill) when [billId] is null. */
     /** [scan] opens the camera for "Scan bill" straight away (the widget's shortcut). */
-    data class BillEdit(val billId: String?, val scan: Boolean = false) : PaymentPage
+    data class BillEdit(val billId: String?, val scan: Boolean = false, val sharedScan: BillScan? = null) : PaymentPage
     data class AdviceView(val adviceId: String) : PaymentPage
     /** New advice when [adviceId] is null, optionally starting from a bill and its parties. */
     data class AdviceEdit(
@@ -722,7 +722,7 @@ fun PaymentPages(
     key(stack.size, top) {
         when (top) {
             is PaymentPage.BillView -> BillDetailPage(top.billId, deps, version, onBack = pop, onOpen = push, onDeleted = { onChanged(); pop() }, embedded = embedded)
-            is PaymentPage.BillEdit -> BillEditPage(top.billId, deps, scan = top.scan, onDone = { savedId ->
+            is PaymentPage.BillEdit -> BillEditPage(top.billId, deps, scan = top.scan, sharedScan = top.sharedScan, onDone = { savedId ->
                 if (savedId == null) pop()
                 else {
                     onChanged()
@@ -1041,7 +1041,7 @@ internal fun LinkRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
  * fills blank parties from it; a bill without orders needs both parties.
  */
 @Composable
-private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = false, onDone: (savedId: String?) -> Unit) {
+private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean, sharedScan: BillScan?, onDone: (savedId: String?) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -1055,7 +1055,7 @@ private fun BillEditPage(billId: String?, deps: PaymentDeps, scan: Boolean = fal
     // Saved bills this new one looks like: shown as a warning; empty after "Save anyway" (no second check).
     var duplicates by remember { mutableStateOf<List<DuplicateCheck.Match>?>(null) }
     // A scan waiting on its verify step, then the one the bill was filled from (learned from on save).
-    var verifying by remember { mutableStateOf<BillScan?>(null) }
+    var verifying by remember { mutableStateOf(sharedScan) }
     var scanned by remember { mutableStateOf<BillScan?>(null) }
     LaunchedEffect(billId) {
         if (billId == null) return@LaunchedEffect

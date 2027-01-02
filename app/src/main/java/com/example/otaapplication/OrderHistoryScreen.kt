@@ -107,7 +107,7 @@ fun OrderHistoryScreen(
     /** Switches the list to this filter on arrival (the widget's "not billed" count opens PENDING). */
     showStatus: BillStatusFilter? = null,
     onStatusShown: () -> Unit = {},
-    onOrderFocused: (OrderFormData, String?) -> Unit
+    onOrderFocused: ((OrderFormData, String?) -> Unit)?
 ) {
     val scope = rememberCoroutineScope()
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -129,7 +129,7 @@ fun OrderHistoryScreen(
     var indexReady by remember { mutableStateOf(false) }
     var dataVersion by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var detail by remember { mutableStateOf<OrderSummary?>(null) }
+    var detail by remember { mutableStateOf(openOrder) }
     var attachFor by remember { mutableStateOf<List<String>?>(null) }
     var showDateRange by remember { mutableStateOf(false) }
     var pages by remember { mutableStateOf<List<PaymentPage>>(emptyList()) }
@@ -256,7 +256,7 @@ fun OrderHistoryScreen(
                         }
                     }
                 },
-                onFocus = { data -> onOrderFocused(data, selected.uuid); detail = null },
+                onFocus = onOrderFocused?.let { focus -> { data -> focus(data, selected.uuid); detail = null } },
                 onShare = { data ->
                     scope.launch {
                         val file = activity.orderPdfForSharing(data)
@@ -757,7 +757,7 @@ private fun OrderDetailScreen(
     onRemoveBill: (Bill) -> Unit,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
-    onFocus: (OrderFormData) -> Unit,
+    onFocus: ((OrderFormData) -> Unit)?,
     onShare: (OrderFormData) -> Unit
 ) {
     var showDeleteConfirmation by remember { mutableStateOf(false) }
@@ -844,7 +844,7 @@ private fun OrderDetailScreen(
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(8.dp)); Text("Delete")
                         }
-                        Button(onClick = { onFocus(order) }, modifier = Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) {
+                        if (onFocus != null) Button(onClick = { onFocus(order) }, modifier = Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(8.dp)); Text("Reuse / Edit")
                         }
                     }

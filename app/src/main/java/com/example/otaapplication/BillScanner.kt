@@ -1,6 +1,7 @@
 package com.example.otaapplication
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.Log
@@ -43,16 +44,7 @@ object BillScanner {
                     decoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
                 }
             }
-            val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
-                suspendCancellableCoroutine { cont ->
-                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                        .addOnSuccessListener { cont.resume(it) }
-                        .addOnFailureListener { cont.resumeWithException(it) }
-                        .addOnCanceledListener { cont.resumeWithException(IllegalStateException("Text recognition was cancelled")) }
-                }
-            }
-            val lines = rows(text)
-            if (lines.isEmpty()) Outcome.NoText else Outcome.Read(lines)
+            readBitmap(bitmap)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -60,6 +52,19 @@ object BillScanner {
             Log.e("BillScanner", "Photo recognition failed (${e.javaClass.simpleName})")
             Outcome.Failed
         }
+    }
+
+    internal suspend fun readBitmap(bitmap: Bitmap): Outcome {
+        val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
+            suspendCancellableCoroutine { cont ->
+                recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                    .addOnSuccessListener { cont.resume(it) }
+                    .addOnFailureListener { cont.resumeWithException(it) }
+                    .addOnCanceledListener { cont.resumeWithException(IllegalStateException("Text recognition was cancelled")) }
+            }
+        }
+        val lines = rows(text)
+        return if (lines.isEmpty()) Outcome.NoText else Outcome.Read(lines)
     }
 
     private class Piece(val text: String, val left: Int, val centreY: Float, val height: Int)

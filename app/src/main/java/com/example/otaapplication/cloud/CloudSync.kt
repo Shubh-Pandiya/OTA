@@ -2,6 +2,7 @@ package com.example.otaapplication.cloud
 
 import com.example.otaapplication.widget.HomeWidget
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.core.content.edit
@@ -194,7 +195,7 @@ class CloudSync private constructor(private val context: Context) {
         )
     }
 
-    suspend fun signIn(email: String, password: String) {
+    suspend fun signIn(email: String, password: String, restartIntent: () -> Intent? = { null }) {
         check(config.isConfigured) { "Cloud is not set up in this build" }
         val session = syncLock.withLock {
             val session = auth.signIn(email, password)
@@ -212,7 +213,7 @@ class CloudSync private constructor(private val context: Context) {
                     )
                 }
                 // Restarts the app on the other data set; nothing below runs.
-                DataSet.switchTo(context, mode)
+                DataSet.switchTo(context, mode, restartIntent())
             }
             prefs.edit { putString(KEY_DATA_MODE, mode) }
             session

@@ -250,6 +250,11 @@ it. Search works offline on records already on the device for the current accoun
   with no linked order are not offered.
 - The advice PDF is saved in `Documents/OTA Orders/{year}/{Month}/Payment Advices/` and shared from
   the advice screen; it is never uploaded.
+- On Android, choose **OTA Business** in another app's share sheet to open a saved order,
+  payment advice, or supplier bill from a PDF. Supplier bill images also work. If OTA cannot
+  identify a unique bill by supplier, invoice number and financial year, review the possible
+  matches or verify the scan before adding a bill. Shared files are read on the phone and
+  aren't uploaded or attached to the record.
 
 ### Admins and the test account
 

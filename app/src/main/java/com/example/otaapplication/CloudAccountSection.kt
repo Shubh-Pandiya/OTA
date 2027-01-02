@@ -1,5 +1,6 @@
 package com.example.otaapplication
 
+import android.content.Intent
 import android.Manifest
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -108,7 +109,8 @@ fun CloudAccountSection(cloud: CloudSync, modifier: Modifier = Modifier) {
 internal fun SignInForm(
     cloud: CloudSync,
     intro: String? = "Sign in with your staff account to share buyers, suppliers, orders and bills across phones. Signing in once also gives you your own order numbers.",
-    initialError: String? = null
+    initialError: String? = null,
+    restartIntent: () -> Intent? = { null }
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -126,7 +128,7 @@ internal fun SignInForm(
         error = null
         scope.launch {
             try {
-                cloud.signIn(email, password)
+                cloud.signIn(email, password, restartIntent)
                 password = ""
             } catch (e: Exception) {
                 error = CloudSync.friendlyError(e)

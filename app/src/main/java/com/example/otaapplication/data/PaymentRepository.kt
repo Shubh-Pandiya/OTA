@@ -337,9 +337,18 @@ class PaymentRepository(
     }
 
     /** Bills for the Bills list: matches bill/LR number, buyer, supplier or order number; newest first. */
-    fun bills(query: BillQuery): List<BillListItem> {
+    fun bills(query: BillQuery): List<BillListItem> = bills(query, null)
+
+    internal fun billsWithNumber(number: String): List<BillListItem> =
+        bills(BillQuery(), SearchText.billKey(number))
+
+    private fun bills(query: BillQuery, numberKey: String?): List<BillListItem> {
         val where = StringBuilder("b.is_deleted = 0")
         val args = ArrayList<String>()
+        if (numberKey != null) {
+            where.append(" AND b.number_key = ?")
+            args += numberKey
+        }
         for (token in SearchText.tokens(query.text)) {
             where.append(
                 """ AND (lower(b.bill_no) LIKE ? ESCAPE '\' OR lower(b.lr_no) LIKE ? ESCAPE '\' OR lower(b.transport) LIKE ? ESCAPE '\'

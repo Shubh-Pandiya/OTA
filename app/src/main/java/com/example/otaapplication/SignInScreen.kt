@@ -1,5 +1,6 @@
 package com.example.otaapplication
 
+import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -26,7 +27,7 @@ import com.example.otaapplication.cloud.CloudSync
 
 /** Shown instead of the whole app until a staff member signs in. */
 @Composable
-fun SignInScreen(cloud: CloudSync, status: CloudStatus) {
+fun SignInScreen(cloud: CloudSync, status: CloudStatus, restartIntent: () -> Intent? = { null }) {
     val colors = MaterialTheme.colorScheme
     // Card slides up gently once on entry.
     val entry = remember { Animatable(0f) }
@@ -87,7 +88,7 @@ fun SignInScreen(cloud: CloudSync, status: CloudStatus) {
                         )
                         Spacer(Modifier.height(8.dp))
                         // A session the server rejected (e.g. the account was removed) explains itself here.
-                        SignInForm(cloud = cloud, intro = null, initialError = status.lastError)
+                        SignInForm(cloud = cloud, intro = null, initialError = status.lastError, restartIntent = restartIntent)
                     } else {
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.Top) {

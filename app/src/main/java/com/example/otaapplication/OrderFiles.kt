@@ -93,6 +93,7 @@ class OrderFiles(private val context: Context, private val localOrders: LocalOrd
         paint.textAlign = Paint.Align.CENTER; paint.typeface = fontBold; paint.textSize = 18f; paint.color = bhagvaOrange
         canvas.drawText("ONKAR TEXTILE AGENCY", centerX, 55f, paint); paint.color = android.graphics.Color.BLACK; paint.textSize = 11f; canvas.drawText("TEXTILE INDENTING AGENT — SINCE 1991", centerX, 72f, paint); paint.typeface = fontRegular; paint.textSize = 10f; canvas.drawText("290, M.T. Cloth Market, INDORE - 452 002 (M.P.)", centerX, 88f, paint); paint.typeface = fontBold; paint.textSize = 12f; canvas.drawText("ORDER FORM", centerX, 112f, paint)
         paint.textAlign = Paint.Align.LEFT; paint.textSize = 11f; canvas.drawText("Offer No: ${data.offerNo}", 40f, 135f, paint); canvas.drawText("Date: ${data.date}", 450f, 135f, paint)
+        SharedPdfMarker.draw(canvas, fontRegular, SharedDocumentMatch.Kind.ORDER, data.offerNo)
         // Long names wrap; both boxes grow to the taller one and everything below moves down.
         textPaint.textSize = 10f; textPaint.typeface = fontRegular
         val buyerLayout = createStaticLayout(data.buyer, 240, textPaint); val supplierLayout = createStaticLayout(data.supplier, 255, textPaint)

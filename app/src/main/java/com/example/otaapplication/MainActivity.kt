@@ -4,6 +4,7 @@ import com.example.otaapplication.widget.HomeWidget
 import com.example.otaapplication.widget.TodoWidgetAction
 import com.example.otaapplication.widget.TodoWidgetLink
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
@@ -234,6 +235,40 @@ class MainActivity : ComponentActivity() {
 
     // A widget shortcut waiting to be opened (after sign-in and the lock): target and a counter.
     private var widgetRequest by mutableStateOf<Pair<String, Int>?>(null)
+    private var sharedDocument by mutableStateOf<SharedDocument?>(null)
+
+    private fun takeSharedDocument(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val document = try {
+            SharedDocument.from(intent, cloud.status.value.email)
+        } catch (e: android.os.BadParcelableException) {
+            android.util.Log.w("SharedDocument", "Invalid shared file intent")
+            null
+        }
+        when {
+            document == null -> Toast.makeText(this, "Share a single PDF or bill image with OTA.", Toast.LENGTH_LONG).show()
+            sharedDocument != null -> Toast.makeText(this, "Close the current shared file, then share the next one.", Toast.LENGTH_LONG).show()
+            else -> sharedDocument = document
+        }
+        // Only the current request owns the URI; never replay an already handled launch intent.
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun sharedDocumentRestart(): Intent? = sharedDocument?.takeIf { it.owner == null }?.let {
+        Intent(this, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType(it.type)
+            .putExtra(Intent.EXTRA_STREAM, it.uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri("", it.uri) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        sharedDocument?.let {
+            outState.putParcelable("sharedDocumentUri", it.uri)
+            outState.putString("sharedDocumentType", it.type)
+            outState.putString("sharedDocumentOwner", it.owner)
+        }
+    }
 
     private fun takeHomeRequest(intent: Intent?, fresh: Boolean = true) {
         // Debug builds only, for screenshots: adb shell am start -S -n … --es festive_date 2026-12-25
@@ -260,6 +295,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         takeHomeRequest(intent)
+        if (!movedOut) takeSharedDocument(intent)
     }
 
     private val appLock by lazy { AppLock.get(this) }
@@ -317,6 +353,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         takeHomeRequest(intent, fresh = savedInstanceState == null)
+        if (savedInstanceState == null) takeSharedDocument(intent)
+        else {
+            val uri = savedInstanceState.getParcelable("sharedDocumentUri", android.net.Uri::class.java)
+            val type = savedInstanceState.getString("sharedDocumentType")
+            if (uri != null && type != null) {
+                sharedDocument = SharedDocument(uri, type, savedInstanceState.getString("sharedDocumentOwner"))
+            }
+        }
         if (!BuildConfig.IS_BRIDGE) whatsNewNotes = whatsNew.onLaunch(BuildConfig.VERSION_NAME)
         setContent {
             OTAApplicationTheme {
@@ -333,13 +377,25 @@ class MainActivity : ComponentActivity() {
                     transitionSpec = { fadeIn(tween(320, delayMillis = 60)) togetherWith fadeOut(tween(160)) },
                     label = "authGate"
                 ) { signedIn ->
-                    if (signedIn) SignedInApp() else SignInScreen(cloud = cloud, status = authStatus)
+                    if (signedIn) SignedInApp() else SignInScreen(cloud = cloud, status = authStatus, restartIntent = ::sharedDocumentRestart)
                 }
                 val locked by appLock.locked.collectAsState()
                 val showLock = locked && authStatus.configured && authStatus.signedIn
                 // Starts shown when locked (nothing flashes on launch) and keeps the lock's window until it has faded out.
                 val lockShown = remember { MutableTransitionState(showLock) }
                 SideEffect { lockShown.targetState = showLock }
+                val updateState by updater.state.collectAsState()
+                val email = authStatus.email
+                val document = sharedDocument
+                if (authStatus.configured && email != null && document != null) {
+                    val deps = remember { PaymentDeps(orderRepository, payments, catalogRepository, cloud::allocateAdviceNo) }
+                    SharedDocumentHost(
+                        activity = this@MainActivity, document = document, email = email, deps = deps,
+                        ready = inForeground && !showLock && !lockShown.currentState && lockShown.isIdle &&
+                            whatsNewNotes == null && updateState is UpdateState.Idle,
+                        onClose = { sharedDocument = null }
+                    )
+                }
                 if (showLock || lockShown.currentState || !lockShown.isIdle) com.example.otaapplication.security.LockWindow(onBack = { moveTaskToBack(true) }) {
                     AnimatedVisibility(visibleState = lockShown, enter = fadeIn(tween(150)), exit = fadeOut(tween(220))) {
                         LockScreen(lock = appLock, email = authStatus.email, verifyPassword = { password ->
@@ -354,7 +410,6 @@ class MainActivity : ComponentActivity() {
                     if (!asked && authStatus.signedIn) MovePrompt(onMove = { asked = true; startMove() }, onLater = { asked = true })
                     MoveDialog(move, onAllowInstalls = { runCatching { startActivity(move.permissionIntent()) } })
                 }
-                val updateState by updater.state.collectAsState()
                 if (!showLock) UpdateDialog(
                     state = updateState,
                     currentVersion = updater.currentName,

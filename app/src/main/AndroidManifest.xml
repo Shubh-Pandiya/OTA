@@ -45,6 +45,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="${appLabel}"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.OTAApplication"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -52,7 +53,18 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".SharedPdfService"
+            android:exported="false"
+            android:isolatedProcess="true" />
 
         <receiver
             android:name=".reminders.ReminderReceiver"
