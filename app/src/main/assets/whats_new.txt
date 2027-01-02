@@ -1,6 +1,10 @@
 # What's new in each phone release, shown once after updating. Plain language, a few short lines.
 # Every release adds its version here (the build fails without it). Newest at the top.
 
+2.0.40
+- Share a PDF to OTA from another app to open its saved order, bill or payment advice.
+- Share a supplier's invoice PDF or photo to find a saved bill, or check the scan before adding a new one.
+
 2.0.39
 - Bill scanning reads more textile invoices, including wrapped item descriptions, units, trade discounts and split GST columns. Review the suggested details before saving.
 
